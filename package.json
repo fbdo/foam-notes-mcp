@@ -1,6 +1,6 @@
 {
   "name": "@fbdo/foam-notes-mcp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publishConfig": {
     "access": "public"
   },
@@ -94,6 +94,13 @@
     "sqlite-vec": "0.1.9",
     "unified": "^11.0.0",
     "zod": "^4.4.1"
+  },
+  "overrides": {
+    "protobufjs": "^7.5.8",
+    "@protobufjs/utf8": "^1.1.1",
+    "fast-uri": "^3.1.2",
+    "hono": "^4.12.18",
+    "ip-address": "^10.1.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
