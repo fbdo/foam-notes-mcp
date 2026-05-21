@@ -19,13 +19,19 @@ const EXPECTED_TOOL_NAMES = [
   "build_index",
   "index_status",
   "hybrid_search",
+  "create_note",
+  "edit_note",
+  "delete_note",
+  "move_note",
+  "update_frontmatter",
+  "append_to_note",
 ] as const;
 
 describe("TOOL_METADATA", () => {
-  it("contains exactly the 16 keyword + graph + semantic + hybrid tools", () => {
+  it("contains exactly the 22 keyword + graph + semantic + hybrid + write tools", () => {
     const names = Object.keys(TOOL_METADATA).sort((a, b) => a.localeCompare(b));
     expect(names).toEqual([...EXPECTED_TOOL_NAMES].sort((a, b) => a.localeCompare(b)));
-    expect(names.length).toBe(16);
+    expect(names.length).toBe(22);
   });
 
   it("every tool has a non-empty description", () => {
@@ -56,11 +62,11 @@ describe("TOOL_HANDLERS", () => {
 });
 
 describe("TOOL_ZOD_SHAPES", () => {
-  it("exports a raw shape for every tool handler (16 total)", () => {
+  it("exports a raw shape for every tool handler (22 total)", () => {
     const handlerKeys = Object.keys(TOOL_HANDLERS).sort((a, b) => a.localeCompare(b));
     const shapeKeys = Object.keys(TOOL_ZOD_SHAPES).sort((a, b) => a.localeCompare(b));
     expect(shapeKeys).toEqual(handlerKeys);
-    expect(shapeKeys.length).toBe(16);
+    expect(shapeKeys.length).toBe(22);
   });
 
   it("every entry is a plain object of zod schemas (raw-shape contract)", () => {
