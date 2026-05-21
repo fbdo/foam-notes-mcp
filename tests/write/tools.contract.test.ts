@@ -10,6 +10,7 @@ import {
   deleteNote,
   appendToNote,
   updateFrontmatter,
+  moveNote,
   type WriteToolContext,
 } from "../../src/write/tools.js";
 import type { EdgeAttrs, GraphNodeAttrs } from "../../src/graph/builder.js";
@@ -174,5 +175,72 @@ describe("update_frontmatter", () => {
     const onDisk = readFileSync(join(tmpVault, "bare.md"), "utf8");
     expect(onDisk).toMatch(/^---\n/);
     expect(onDisk).toContain("# Just a heading");
+  });
+});
+
+describe("move_note", () => {
+  it("moves a file and returns linksUpdated as empty when no backlinks", async () => {
+    writeFileSync(join(tmpVault, "original.md"), "# Original");
+    const result = await moveNote({ oldPath: "original.md", newPath: "moved.md" }, ctx);
+    expect(result.moved).toBe(true);
+    expect(existsSync(join(tmpVault, "original.md"))).toBe(false);
+    expect(existsSync(join(tmpVault, "moved.md"))).toBe(true);
+    expect(readFileSync(join(tmpVault, "moved.md"), "utf8")).toBe("# Original");
+    expect(result.linksUpdated).toEqual([]);
+  });
+
+  it("creates target directory if needed", async () => {
+    writeFileSync(join(tmpVault, "flat.md"), "# Flat");
+    const result = await moveNote({ oldPath: "flat.md", newPath: "sub/dir/flat.md" }, ctx);
+    expect(result.moved).toBe(true);
+    expect(existsSync(join(tmpVault, "sub/dir/flat.md"))).toBe(true);
+  });
+
+  it("rejects if oldPath does not exist", async () => {
+    await expect(moveNote({ oldPath: "ghost.md", newPath: "dest.md" }, ctx)).rejects.toThrow(
+      ToolValidationError,
+    );
+  });
+
+  it("rejects if newPath already exists", async () => {
+    writeFileSync(join(tmpVault, "src.md"), "src");
+    writeFileSync(join(tmpVault, "dest.md"), "dest");
+    await expect(moveNote({ oldPath: "src.md", newPath: "dest.md" }, ctx)).rejects.toThrow(
+      ToolValidationError,
+    );
+  });
+
+  it("updates wikilinks in other files that reference the moved note", async () => {
+    const graph = new DirectedGraph<GraphNodeAttrs, EdgeAttrs>();
+    const movedPath = join(tmpVault, "old-name.md");
+    const refPath = join(tmpVault, "referrer.md");
+    writeFileSync(movedPath, "# Old Name");
+    writeFileSync(refPath, "See [[old-name]] for info.");
+
+    graph.addNode(movedPath, {
+      type: "note",
+      folder: ".",
+      title: "Old Name",
+      basename: "old-name",
+      tags: [],
+      frontmatter: {},
+      isMoc: false,
+    });
+    graph.addNode(refPath, {
+      type: "note",
+      folder: ".",
+      title: "Referrer",
+      basename: "referrer",
+      tags: [],
+      frontmatter: {},
+      isMoc: false,
+    });
+    graph.addEdge(refPath, movedPath, { line: 1, column: 5 });
+
+    const ctxWithGraph: WriteToolContext = { vaultPath: tmpVault, graph };
+    const result = await moveNote({ oldPath: "old-name.md", newPath: "new-name.md" }, ctxWithGraph);
+    expect(result.moved).toBe(true);
+    expect(result.linksUpdated).toEqual([{ file: refPath, count: 1 }]);
+    expect(readFileSync(refPath, "utf8")).toBe("See [[new-name]] for info.");
   });
 });
