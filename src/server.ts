@@ -62,6 +62,7 @@ import { SemanticStore } from "./semantic/store.js";
 import { runBuildIndex, type BuildIndexInput } from "./semantic/tools.js";
 import type { IndexProgress } from "./semantic/index.js";
 import { TOOL_HANDLERS, TOOL_METADATA, TOOL_ZOD_SHAPES, type ToolContext } from "./tools/index.js";
+import type { WriteToolContext } from "./write/tools.js";
 import { createVaultWatcher, type VaultWatcher } from "./watcher.js";
 import type { DirectedGraph } from "graphology";
 
@@ -111,6 +112,10 @@ export const buildToolContext = (
     embedder: semantic.embedder,
     store: semantic.store,
   };
+  const writeCtx: WriteToolContext = {
+    vaultPath: config.vaultPath,
+    graph,
+  };
   return {
     keyword,
     graph: graphCtx,
@@ -120,6 +125,7 @@ export const buildToolContext = (
       graph: graphCtx,
       semantic: semanticCtx,
     },
+    write: writeCtx,
   };
 };
 
