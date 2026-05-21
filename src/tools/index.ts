@@ -109,67 +109,67 @@ export type ToolHandler<Input, Output> = (input: Input, ctx: ToolContext) => Pro
 export const TOOL_METADATA = {
   search_notes: {
     description:
-      "Full-text search across the vault using ripgrep. Returns path, line, column, matched line, and optional surrounding context.",
+      "Search the user's personal knowledge base by keyword or text pattern. Use this instead of grep/find when looking for information in the user's notes. Returns file path, line number, and surrounding context for each match.",
   },
   find_by_frontmatter: {
     description:
-      "Find notes whose YAML frontmatter matches a key/value criterion. Supports `equals`, `contains`, and `exists` operators.",
+      "Find notes in the user's knowledge base by their metadata properties. Filters on YAML frontmatter fields using equals, contains, or exists operators. Use this to locate notes by status, category, type, or any custom metadata field.",
   },
   find_unchecked_tasks: {
     description:
-      "List all unchecked `- [ ]` tasks in the vault, optionally scoped by a path glob and filtered by heading substring.",
+      "List all open tasks (unchecked `- [ ]` items) across the user's knowledge base. Optionally scope by folder path or filter by heading context. Use this to find outstanding action items and TODOs in the user's notes.",
   },
   resolve_wikilink: {
     description:
-      "Resolve a wikilink target (e.g. `note-a`, `02-Areas/note-b`) to its canonical vault-relative path. Returns `unique`, `ambiguous`, or `not_found` with the matching candidate path(s). Call this first to get the full path needed by graph tools (list_backlinks, neighbors, shortest_path) and get_note.",
+      "Resolve a wikilink name to its full path in the knowledge base. Converts bare names like 'my-note' or 'folder/my-note' to the canonical file path. Call this first when you have a note name but need the full path for other tools.",
   },
   get_note: {
     description:
-      "Read a single note by path (inside the vault) and return its frontmatter, tags, wikilinks, and tasks. Optionally include the body with the frontmatter stripped.",
+      "Retrieve a note from the user's knowledge base with parsed metadata (frontmatter, tags, wikilinks, tasks) and optionally the full body. Use this instead of reading .md files directly — it provides structured access to the note's content and relationships.",
   },
   get_vault_stats: {
     description:
-      "Return aggregate statistics about the vault: note count, tag counts, task counts, wikilink counts (including broken), and MOC count.",
+      "Get aggregate statistics about the user's knowledge base: total notes, tag distribution, open/closed tasks, wikilink health (including broken links), and map-of-content count.",
   },
   list_backlinks: {
     description:
-      "List every inbound note→note link to the given note, with source path, line, and a one-line context snippet. The `note` parameter must be a vault-relative path ending in `.md` (e.g. `folder/note-a.md`). Use `resolve_wikilink` first if you only have a bare name.",
+      "List every note that links to a given note in the user's knowledge base. Shows which notes reference the target, with source path, line number, and context. Use this to understand how a note connects to the broader knowledge graph.",
   },
   neighbors: {
     description:
-      "Return notes within `depth` hops of the given note along the chosen direction (`out`, `in`, or `both`). Distance is reported per neighbor. The `note` parameter must be a vault-relative path ending in `.md` (e.g. `folder/note-a.md`). Use `resolve_wikilink` first if you only have a bare name.",
+      "Find notes connected to a given note within 1-3 hops in any direction. Reveals the local neighborhood of a note in the knowledge graph — useful for finding related topics and understanding context clusters.",
   },
   shortest_path: {
     description:
-      "Find the shortest directed path (note→note) between two notes. Returns the path and hop count, or nulls when no path exists within `max_hops`. The `from` and `to` parameters must be vault-relative paths ending in `.md` (e.g. `folder/note-a.md`). Use `resolve_wikilink` first if you only have bare names.",
+      "Find the shortest link path between two notes in the knowledge base. Shows how two topics connect through intermediate notes. Returns the path and hop count, or null if no connection exists.",
   },
   orphans: {
     description:
-      "List notes with no note→note edges (inbound or outbound). Placeholder links do not rescue a note from orphan status.",
+      "List notes in the knowledge base that have no connections — no inbound or outbound wikilinks. These are isolated notes that may need to be linked into the knowledge graph.",
   },
   placeholders: {
     description:
-      "List unresolved wikilink targets (broken links) together with the notes that reference them.",
+      "List broken wikilinks in the knowledge base — references to notes that don't exist yet. Shows which notes contain these broken links. Useful for finding gaps in the knowledge graph.",
   },
   central_notes: {
     description:
-      "Rank notes by centrality using PageRank or total degree. Optionally restrict to notes under a given folder prefix.",
+      "Rank notes by their importance in the knowledge graph using PageRank or connection count. Identifies the most interconnected and referenced notes — the hubs of the user's knowledge base.",
   },
   semantic_search: {
     description:
-      "Semantic similarity search over the vault. Embeds the query, runs KNN over chunk vectors, and returns top hits with optional folder/tag/min-score filters. Requires `build_index` to have been run at least once.",
+      "Search the user's knowledge base by meaning, not just keywords. Finds conceptually similar notes even when they use different words. Use this for open-ended questions or when keyword search returns too few/many results. Requires the semantic index to be built.",
   },
   build_index: {
     description:
-      "Build or refresh the semantic index. Incremental by default (only changed notes are re-embedded); pass `force: true` to wipe and rebuild from scratch. Emits MCP progress notifications when the caller supplies a progress token.",
+      "Build or refresh the semantic search index for the knowledge base. Incrementally processes only changed notes by default. Run this before using semantic_search if the index is stale or hasn't been built yet.",
   },
   index_status: {
     description:
-      "Report semantic-index status: note/chunk counts, embedder identity, last-built timestamp, and a best-effort up-to-date signal (walks the vault to compare fingerprints).",
+      "Check whether the semantic search index is built and up to date. Reports note/chunk counts, last build time, and whether any notes have changed since the last indexing.",
   },
   hybrid_search: {
     description:
-      "Hybrid search fusing semantic, keyword, and PageRank signals via reciprocal-rank fusion. Returns per-hit score breakdown with semantic/keyword ranks and PageRank contribution. weights default {sem: 0.6, kw: 0.2, graph: 0.2} (graph is the PageRank rerank coefficient, not a separate fusion list).",
+      "The most powerful search across the user's knowledge base — combines semantic understanding, keyword matching, and knowledge graph signals to find the most relevant notes. Use this as your default search when you want the best results.",
   },
 } as const;
 
