@@ -7,11 +7,11 @@ module.exports = {
     {
       name: "parse-cannot-depend-on-features",
       comment:
-        "parse/ is a leaf layer; must not import from keyword/, graph/, semantic/, hybrid/, tools/, resources/, or watcher",
+        "parse/ is a leaf layer; must not import from keyword/, graph/, semantic/, hybrid/, tools/, resources/, watcher, or write/",
       severity: "error",
       from: { path: "^src/parse/" },
       to: {
-        path: "^src/(keyword|graph|semantic|hybrid|tools|resources|watcher)",
+        path: "^src/(keyword|graph|semantic|hybrid|tools|resources|watcher|write)",
       },
     },
     {
@@ -20,7 +20,7 @@ module.exports = {
       severity: "error",
       from: { path: "^src/resolver\\.ts$" },
       to: {
-        path: "^src/(keyword|graph|semantic|hybrid|tools|resources|watcher)",
+        path: "^src/(keyword|graph|semantic|hybrid|tools|resources|watcher|write)",
       },
     },
 
@@ -28,33 +28,43 @@ module.exports = {
     // but NOT from each other.
     {
       name: "keyword-cannot-depend-on-siblings",
-      comment: "keyword/ must not import from graph/, semantic/, hybrid/, tools/, resources/",
+      comment: "keyword/ must not import from graph/, semantic/, hybrid/, tools/, resources/, or write/",
       severity: "error",
       from: { path: "^src/keyword/" },
-      to: { path: "^src/(graph|semantic|hybrid|tools|resources|watcher)" },
+      to: { path: "^src/(graph|semantic|hybrid|tools|resources|watcher|write)" },
     },
     {
       name: "graph-cannot-depend-on-siblings",
-      comment: "graph/ must not import from keyword/, semantic/, hybrid/, tools/, resources/",
+      comment: "graph/ must not import from keyword/, semantic/, hybrid/, tools/, resources/, or write/",
       severity: "error",
       from: { path: "^src/graph/" },
-      to: { path: "^src/(keyword|semantic|hybrid|tools|resources|watcher)" },
+      to: { path: "^src/(keyword|semantic|hybrid|tools|resources|watcher|write)" },
     },
     {
       name: "semantic-cannot-depend-on-siblings",
-      comment: "semantic/ must not import from keyword/, graph/, hybrid/, tools/, resources/",
+      comment: "semantic/ must not import from keyword/, graph/, hybrid/, tools/, resources/, or write/",
       severity: "error",
       from: { path: "^src/semantic/" },
-      to: { path: "^src/(keyword|graph|hybrid|tools|resources|watcher)" },
+      to: { path: "^src/(keyword|graph|hybrid|tools|resources|watcher|write)" },
     },
 
     // hybrid/ may import from keyword/, graph/, semantic/ — but not from tools/, resources/, or server.
     {
       name: "hybrid-cannot-depend-on-upper",
-      comment: "hybrid/ must not import from tools/, resources/, or server.ts",
+      comment: "hybrid/ must not import from tools/, resources/, write/, or server.ts",
       severity: "error",
       from: { path: "^src/hybrid/" },
-      to: { path: "^src/(tools|resources|watcher)" },
+      to: { path: "^src/(tools|resources|watcher|write)" },
+    },
+
+    // write/ may import from graph/ (backlink lookups for move_note) and parse/,
+    // but must not import from keyword/, semantic/, hybrid/, tools/, resources/.
+    {
+      name: "write-cannot-depend-on-restricted",
+      comment: "write/ must not import from keyword/, semantic/, hybrid/, tools/, resources/",
+      severity: "error",
+      from: { path: "^src/write/" },
+      to: { path: "^src/(keyword|semantic|hybrid|tools|resources|watcher)" },
     },
 
     // server.ts is top — nothing may import from it.

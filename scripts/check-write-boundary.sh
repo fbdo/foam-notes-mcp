@@ -13,6 +13,8 @@ set -euo pipefail
 ALLOWED=(
   "src/cache.ts"
   "src/semantic/store.ts"
+  "src/write/tools.ts"
+  "src/write/link-updater.ts"
 )
 
 # Methods that write, rename, or delete on the filesystem. Covers both
@@ -54,8 +56,9 @@ GREP_PATTERN="\\b(${PATTERN})\\s*\\("
 # comment lines (JSDoc `*` continuations and `//` line comments) so that
 # documentation mentioning one of these method names doesn't trip the
 # boundary check.
+ALLOWED_PATTERN=$(IFS='|'; echo "${ALLOWED[*]}")
 FOUND=$(grep -REn --include='*.ts' "${GREP_PATTERN}" src/ \
-  | grep -vE "^(${ALLOWED[0]}|${ALLOWED[1]}):" \
+  | grep -vE "^(${ALLOWED_PATTERN}):" \
   | grep -vE ":[[:space:]]*(\\*|//)" \
   || true)
 
