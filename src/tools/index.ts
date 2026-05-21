@@ -82,9 +82,31 @@ import {
   type HybridSearchOutput,
   type HybridToolContext,
 } from "../hybrid/tools.js";
+import {
+  appendToNote,
+  createNote,
+  deleteNote,
+  editNote,
+  moveNote,
+  updateFrontmatter,
+  type AppendToNoteInput,
+  type AppendToNoteOutput,
+  type CreateNoteInput,
+  type CreateNoteOutput,
+  type DeleteNoteInput,
+  type DeleteNoteOutput,
+  type EditNoteInput,
+  type EditNoteOutput,
+  type MoveNoteInput,
+  type MoveNoteOutput,
+  type UpdateFrontmatterInput,
+  type UpdateFrontmatterOutput,
+  type WriteToolContext,
+} from "../write/tools.js";
 
 export type { SemanticToolContext } from "../semantic/tools.js";
 export type { HybridToolContext } from "../hybrid/tools.js";
+export type { WriteToolContext } from "../write/tools.js";
 
 /**
  * Combined context for tool handlers. The server builds all sub-contexts
@@ -97,6 +119,7 @@ export interface ToolContext {
   readonly graph: GraphToolContext;
   readonly semantic: SemanticToolContext;
   readonly hybrid: HybridToolContext;
+  readonly write: WriteToolContext;
 }
 
 /** Per-tool handler signature. Context is provided by the server layer. */
@@ -171,6 +194,30 @@ export const TOOL_METADATA = {
     description:
       "The most powerful search across the user's knowledge base — combines semantic understanding, keyword matching, and knowledge graph signals to find the most relevant notes. Use this as your default search when you want the best results.",
   },
+  create_note: {
+    description:
+      "Create a new note in the user's knowledge base. Provide the path (relative to knowledge base root, ending in .md) and markdown content. Creates parent folders if needed. Use this instead of writing files directly — it ensures the note is tracked in the knowledge graph.",
+  },
+  edit_note: {
+    description:
+      "Replace the content of an existing note in the user's knowledge base. Provide the full new content — this overwrites the entire note. Use this instead of editing .md files directly to ensure knowledge graph consistency.",
+  },
+  delete_note: {
+    description:
+      "Remove a note from the user's knowledge base. Returns a list of other notes whose wikilinks now point to a non-existent target (broken links created by the deletion). Use this instead of deleting files directly.",
+  },
+  move_note: {
+    description:
+      "Move or rename a note in the user's knowledge base. Automatically updates all wikilinks across other notes that reference it, maintaining link integrity. Use this instead of filesystem move — it preserves knowledge graph connections.",
+  },
+  update_frontmatter: {
+    description:
+      "Update the YAML metadata of a note without changing its body content. Deep-merges new fields with existing frontmatter by default, or replaces entirely with merge:false. Use this to update tags, status, dates, or any metadata property.",
+  },
+  append_to_note: {
+    description:
+      "Append content to the end of an existing note. Useful for adding entries to daily logs, inboxes, or running lists without needing to read and rewrite the full note.",
+  },
 } as const;
 
 /**
@@ -201,6 +248,12 @@ export const TOOL_HANDLERS: {
   readonly build_index: ToolHandler<BuildIndexInput, BuildIndexOutput>;
   readonly index_status: ToolHandler<IndexStatusInput, IndexStatusOutput>;
   readonly hybrid_search: ToolHandler<HybridSearchInput, HybridSearchOutput>;
+  readonly create_note: ToolHandler<CreateNoteInput, CreateNoteOutput>;
+  readonly edit_note: ToolHandler<EditNoteInput, EditNoteOutput>;
+  readonly delete_note: ToolHandler<DeleteNoteInput, DeleteNoteOutput>;
+  readonly move_note: ToolHandler<MoveNoteInput, MoveNoteOutput>;
+  readonly update_frontmatter: ToolHandler<UpdateFrontmatterInput, UpdateFrontmatterOutput>;
+  readonly append_to_note: ToolHandler<AppendToNoteInput, AppendToNoteOutput>;
 } = {
   search_notes: (input, ctx) => searchNotes(input, ctx.keyword),
   find_by_frontmatter: (input, ctx) => findByFrontmatter(input, ctx.keyword),
@@ -223,6 +276,12 @@ export const TOOL_HANDLERS: {
   build_index: (input, ctx) => runBuildIndex(input, ctx.semantic),
   index_status: (_input, ctx) => indexStatus({}, ctx.semantic),
   hybrid_search: (input, ctx) => hybridSearch(input, ctx.hybrid),
+  create_note: (input, ctx) => createNote(input, ctx.write),
+  edit_note: (input, ctx) => editNote(input, ctx.write),
+  delete_note: (input, ctx) => deleteNote(input, ctx.write),
+  move_note: (input, ctx) => moveNote(input, ctx.write),
+  update_frontmatter: (input, ctx) => updateFrontmatter(input, ctx.write),
+  append_to_note: (input, ctx) => appendToNote(input, ctx.write),
 } as const;
 
 const NOTE_PATH_DESC =
@@ -326,5 +385,51 @@ export const TOOL_ZOD_SHAPES = {
         keyword: z.boolean().optional(),
       })
       .optional(),
+  },
+  create_note: {
+    path: z
+      .string()
+      .min(1)
+      .describe(
+        "Vault-relative path for the new note (must end in .md). Parent directories are created automatically.",
+      ),
+    content: z
+      .string()
+      .describe("Full markdown content for the note (may include YAML frontmatter)."),
+  },
+  edit_note: {
+    path: z.string().min(1).describe(NOTE_PATH_DESC),
+    content: z.string().describe("Complete new markdown content (replaces entire file)."),
+  },
+  delete_note: {
+    path: z.string().min(1).describe(NOTE_PATH_DESC),
+  },
+  move_note: {
+    oldPath: z
+      .string()
+      .min(1)
+      .describe("Current vault-relative path of the note (must end in .md)."),
+    newPath: z
+      .string()
+      .min(1)
+      .describe(
+        "Desired vault-relative path (must end in .md). Parent directories are created automatically.",
+      ),
+  },
+  update_frontmatter: {
+    path: z.string().min(1).describe(NOTE_PATH_DESC),
+    data: z
+      .record(z.string(), z.unknown())
+      .describe("Frontmatter fields to set (key-value pairs)."),
+    merge: z
+      .boolean()
+      .optional()
+      .describe(
+        "If true (default), deep-merge with existing frontmatter. If false, replace entirely.",
+      ),
+  },
+  append_to_note: {
+    path: z.string().min(1).describe(NOTE_PATH_DESC),
+    content: z.string().describe("Content to append (a newline is prepended automatically)."),
   },
 } as const;
