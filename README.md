@@ -28,7 +28,7 @@ after a one-time embedding-model download.
 
 ## Features
 
-- 16 MCP tools plus 1 resource (`foam://graph`) — see [Tools](#tools).
+- 22 MCP tools plus 1 resource (`foam://graph`) — see [Tools](#tools).
 - Keyword full-text search powered by ripgrep (bundled via
   `@vscode/ripgrep`, no separate install).
 - Graph layer over wikilinks: backlinks, neighbors, shortest path,
@@ -39,8 +39,10 @@ after a one-time embedding-model download.
   with an optional PageRank rerank.
 - Incremental file watcher (chokidar, 200 ms debounce window) keeps
   caches fresh as you edit.
-- Read-only with respect to your vault — writes are confined to
-  `<FOAM_CACHE_DIR>` and enforced by a CI check.
+- Explicit, named write surface: six write tools (`create_note`,
+  `edit_note`, `delete_note`, `move_note`, `update_frontmatter`,
+  `append_to_note`) — every vault write is `.md`-only, vault-bounded,
+  and gated by a CI write-boundary audit.
 - macOS and Linux (Windows is rejected at startup per
   [PLAN Decision #3](./docs/PLAN.md)).
 - Node.js >= 20.
@@ -75,9 +77,10 @@ model; no further network activity is required.
    [MCP client setup](#mcp-client-setup) below.
 3. From your client, call the `build_index` tool once to populate the
    semantic index.
-4. Use any of the 16 tools: keyword (`search_notes`, …), graph
-   (`list_backlinks`, …), semantic (`semantic_search`), or
-   hybrid (`hybrid_search`).
+4. Use any of the 22 tools: keyword (`search_notes`, …), graph
+   (`list_backlinks`, …), semantic (`semantic_search`),
+   hybrid (`hybrid_search`), or write (`create_note`, `edit_note`,
+   `delete_note`, `move_note`, `update_frontmatter`, `append_to_note`).
 
 ## MCP client setup
 
@@ -142,8 +145,8 @@ FOAM_VAULT_PATH=/Users/you/notes npx -y @fbdo/foam-notes-mcp
 
 ## Tools
 
-16 tools across four categories, plus 1 resource. Full per-tool input
-contracts will land in [`docs/TOOLS.md`](./docs/TOOLS.md).
+22 tools across five categories, plus 1 resource. Full per-tool input
+and output contracts live in [`docs/TOOLS.md`](./docs/TOOLS.md).
 
 | Category     | Tool                   | Purpose                                                                                                             |
 | ------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -163,6 +166,12 @@ contracts will land in [`docs/TOOLS.md`](./docs/TOOLS.md).
 | Semantic     | `build_index`          | Build or refresh the semantic index; incremental by content hash, or `force: true` to rebuild from scratch.         |
 | Semantic     | `index_status`         | Embedder identity, dims, note/chunk counts, last-built timestamp, and an up-to-date signal.                         |
 | Hybrid (1)   | `hybrid_search`        | RRF fusion of keyword + semantic results with a PageRank rerank. Default weights `{sem: 0.6, kw: 0.2, graph: 0.2}`. |
+| Write (6)    | `create_note`          | Create a new `.md` note (creates parent dirs; fails if file exists).                                                |
+| Write        | `edit_note`            | Replace the entire content of an existing note.                                                                     |
+| Write        | `delete_note`          | Remove a note; reports the inbound wikilinks that became broken.                                                    |
+| Write        | `move_note`            | Rename or relocate a note; rewrites wikilinks in every note that referenced it.                                     |
+| Write        | `update_frontmatter`   | Shallow-merge (default) or replace YAML frontmatter on an existing note without touching the body.                  |
+| Write        | `append_to_note`       | Append text to an existing note (single newline separator).                                                         |
 
 ### Resources
 
@@ -201,13 +210,17 @@ structurally — the server reads it — but **note contents are treated as
 untrusted input**: YAML frontmatter is parsed via `gray-matter` and
 Markdown via `unified`/`remark`, both configured with safe defaults.
 
-The server is **read-only with respect to your vault**. All filesystem
-writes happen under `<FOAM_CACHE_DIR>`, and this invariant is enforced
-by a CI check (`scripts/check-write-boundary.sh`) that scans `src/` for
-any write, delete, rename, or mkdir outside the two allow-listed modules
-(`src/cache.ts`, `src/semantic/store.ts`). No tool on the surface can
-create, modify, rename, or delete vault files. See PLAN Locked
-Decision #23.
+The server has an **explicit, named write surface**: the six write
+tools listed in [Tools](#tools). Every other module is forbidden from
+writing to disk by a CI check (`scripts/check-write-boundary.sh`),
+which scans `src/` for filesystem writes outside the four allow-listed
+modules (`src/cache.ts`, `src/semantic/store.ts`,
+`src/write/tools.ts`, `src/write/link-updater.ts`). All writes that
+target the vault go through a single guard
+(`resolveAndValidatePath`) that requires `.md` extensions and rejects
+paths whose realpath escapes `FOAM_VAULT_PATH`; cache-layer writes are
+confined to `<FOAM_CACHE_DIR>`. The keyword, graph, semantic, and
+hybrid tools remain pure readers. See PLAN Locked Decision #23.
 
 Additional boundary properties:
 

@@ -385,4 +385,4 @@ clients), see [README.md#mcp-client-setup](../README.md#mcp-client-setup).
 - [PLAN.md](./PLAN.md) — development plan and Locked Decisions
   (#3 Windows rejection, #9 embedder architecture, #10 opt-in
   embedders, #11 cache/vault separation, #12 watcher opt-out,
-  #23 read-only vault, #26 fatal unknown `FOAM_EMBEDDER`).
+  #23 bounded vault write surface, #26 fatal unknown `FOAM_EMBEDDER`).

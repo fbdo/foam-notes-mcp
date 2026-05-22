@@ -1,7 +1,9 @@
 # Tools
 
-This document is the per-tool contract reference for foam-notes-mcp v0.1.
-The server exposes **16 tools** and **1 resource** over MCP stdio.
+This document is the per-tool contract reference for foam-notes-mcp.
+The server exposes **22 tools** and **1 resource** over MCP stdio:
+six keyword tools, six graph tools, three semantic tools, one hybrid
+tool, and six write tools.
 
 - User intro: see [README.md](../README.md).
 - Architecture: see [ARCHITECTURE.md](./ARCHITECTURE.md).
@@ -53,6 +55,13 @@ which the server maps to `McpError(InvalidRequest, …)`.
   - [index_status](#index_status)
 - [Hybrid tool](#hybrid-tool)
   - [hybrid_search](#hybrid_search)
+- [Write tools](#write-tools)
+  - [create_note](#create_note)
+  - [edit_note](#edit_note)
+  - [delete_note](#delete_note)
+  - [move_note](#move_note)
+  - [update_frontmatter](#update_frontmatter)
+  - [append_to_note](#append_to_note)
 - [Resources](#resources)
   - [foam://graph](#foamgraph)
 - [Error responses](#error-responses)
@@ -1043,6 +1052,426 @@ final score equals the RRF score.
 
 See also: [`semantic_search`](#semantic_search) and
 [`search_notes`](#search_notes) for the individual source layers.
+
+---
+
+## Write tools
+
+The six write tools mutate `.md` files in the vault. Every write goes
+through a single guard (`resolveAndValidatePath` in `src/write/tools.ts`)
+that rejects:
+
+- non-`.md` paths,
+- paths whose realpath escapes `FOAM_VAULT_PATH`,
+- empty or non-string `path` values.
+
+All write tools return absolute paths. Inputs are accepted as either
+absolute paths inside the vault or vault-relative paths; both are
+canonicalized before use.
+
+The CI write-boundary audit
+([`scripts/check-write-boundary.sh`](../scripts/check-write-boundary.sh))
+allow-lists `src/write/tools.ts` and `src/write/link-updater.ts` (in
+addition to `src/cache.ts` and `src/semantic/store.ts`); any other
+module performing filesystem writes still fails the gate.
+
+### create_note
+
+> Create a new note at a vault-relative path. Parent directories are created automatically. Fails if the file already exists.
+
+**Input:**
+
+| Field     | Type   | Required | Default | Notes                                                |
+| --------- | ------ | -------- | ------- | ---------------------------------------------------- |
+| `path`    | string | yes      | —       | absolute or vault-relative; must end in `.md`        |
+| `content` | string | yes      | —       | full markdown content (may include YAML frontmatter) |
+
+**Output:**
+
+```ts
+interface CreateNoteOutput {
+  created: true;
+  path: string; // absolute, normalized
+}
+```
+
+**Request:**
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 17,
+  "method": "tools/call",
+  "params": {
+    "name": "create_note",
+    "arguments": {
+      "path": "01-Projects/new-project.md",
+      "content": "---\ntitle: New Project\ntags: [project]\n---\n\n# New Project\n"
+    }
+  }
+}
+```
+
+**Response (unwrapped):**
+
+```json
+{
+  "created": true,
+  "path": "<vault>/01-Projects/new-project.md"
+}
+```
+
+Errors:
+
+- `create_note: path must end in .md: <input>` — non-`.md` extension.
+- `create_note: path escapes the vault: <input>` — realpath outside the vault.
+- `create_note: file already exists: <input>` — destination is not free.
+
+The freshly created file is picked up by the watcher (200 ms debounce)
+and added to the in-memory graph + the semantic index queue. No graph
+rebuild is forced.
+
+---
+
+### edit_note
+
+> Replace the entire content of an existing note. Fails if the note does not exist.
+
+**Input:**
+
+| Field     | Type   | Required | Default | Notes                                         |
+| --------- | ------ | -------- | ------- | --------------------------------------------- |
+| `path`    | string | yes      | —       | absolute or vault-relative; must end in `.md` |
+| `content` | string | yes      | —       | complete new markdown content                 |
+
+**Output:**
+
+```ts
+interface EditNoteOutput {
+  updated: true;
+  path: string;
+}
+```
+
+**Request:**
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 18,
+  "method": "tools/call",
+  "params": {
+    "name": "edit_note",
+    "arguments": {
+      "path": "02-Areas/note-a.md",
+      "content": "---\ntitle: Note A\n---\n\n# Note A\n\nUpdated body."
+    }
+  }
+}
+```
+
+**Response (unwrapped):**
+
+```json
+{
+  "updated": true,
+  "path": "<vault>/02-Areas/note-a.md"
+}
+```
+
+`edit_note` is a full overwrite — there is no partial-edit, patch, or
+diff mode. Callers that want to add to a note without rewriting it
+should prefer [`append_to_note`](#append_to_note) for body content or
+[`update_frontmatter`](#update_frontmatter) for metadata.
+
+Errors:
+
+- `edit_note: path must end in .md: <input>`
+- `edit_note: path escapes the vault: <input>`
+- `edit_note: file does not exist: <input>`
+
+---
+
+### delete_note
+
+> Remove a note from the vault and report any inbound wikilinks that became broken as a result.
+
+**Input:**
+
+| Field  | Type   | Required | Default | Notes                                         |
+| ------ | ------ | -------- | ------- | --------------------------------------------- |
+| `path` | string | yes      | —       | absolute or vault-relative; must end in `.md` |
+
+**Output:**
+
+```ts
+interface DeleteNoteOutput {
+  deleted: true;
+  path: string; // absolute path of the deleted file
+  brokenLinks: Array<{
+    source: string; // absolute path of the referencing note
+    line: number; // 1-indexed line of the wikilink
+  }>;
+}
+```
+
+`brokenLinks` lists every note→note inbound edge that pointed at the
+deleted note immediately before deletion. It is computed from the
+in-memory graph; placeholder edges are excluded. Callers can use this
+list to fix or remove the now-broken references in source notes.
+
+**Request:**
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 19,
+  "method": "tools/call",
+  "params": {
+    "name": "delete_note",
+    "arguments": { "path": "02-Areas/note-a.md" }
+  }
+}
+```
+
+**Response (unwrapped):**
+
+```json
+{
+  "deleted": true,
+  "path": "<vault>/02-Areas/note-a.md",
+  "brokenLinks": [
+    { "source": "<vault>/00-Index-MOC.md", "line": 6 },
+    { "source": "<vault>/01-Projects/project-y.md", "line": 6 },
+    { "source": "<vault>/02-Areas/note-b.md", "line": 6 }
+  ]
+}
+```
+
+Errors:
+
+- `delete_note: path must end in .md: <input>`
+- `delete_note: path escapes the vault: <input>`
+- `delete_note: file does not exist: <input>`
+
+`delete_note` does not rewrite the source notes — the wikilinks are
+left in place, and the now-broken targets will appear in the next
+[`placeholders`](#placeholders) listing once the watcher refreshes the
+graph.
+
+---
+
+### move_note
+
+> Rename or relocate a note inside the vault and rewrite wikilinks in every note that referenced it. Parent directories of the destination are created automatically.
+
+**Input:**
+
+| Field     | Type   | Required | Default | Notes                                          |
+| --------- | ------ | -------- | ------- | ---------------------------------------------- |
+| `oldPath` | string | yes      | —       | current vault-relative path; must end in `.md` |
+| `newPath` | string | yes      | —       | desired vault-relative path; must end in `.md` |
+
+**Output:**
+
+```ts
+interface MoveNoteOutput {
+  moved: true;
+  oldPath: string; // absolute, normalized
+  newPath: string; // absolute, normalized
+  linksUpdated: Array<{
+    file: string; // absolute path of the rewritten source note
+    count: number; // how many wikilinks were rewritten in that file
+  }>;
+}
+```
+
+**Behavior:**
+
+- Source notes are discovered via the in-memory graph (inbound edges to
+  the old path). Only `note → note` edges are considered;
+  placeholder-source edges are skipped.
+- Wikilinks are rewritten by basename: `[[old-name]]`,
+  `[[old-name|alias]]`, and `[[folder/old-name]]` all become the new
+  basename, preserving aliases and headings. See
+  [`src/write/link-updater.ts`](../src/write/link-updater.ts) for the
+  exact rewrite semantics.
+- A source note that fails to read or write is silently skipped (best-
+  effort) and omitted from `linksUpdated`. Callers that need stricter
+  guarantees can check for missing entries against the graph's
+  `list_backlinks` snapshot before calling `move_note`.
+
+**Request:**
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 20,
+  "method": "tools/call",
+  "params": {
+    "name": "move_note",
+    "arguments": {
+      "oldPath": "02-Areas/note-a.md",
+      "newPath": "02-Areas/renamed-note.md"
+    }
+  }
+}
+```
+
+**Response (unwrapped):**
+
+```json
+{
+  "moved": true,
+  "oldPath": "<vault>/02-Areas/note-a.md",
+  "newPath": "<vault>/02-Areas/renamed-note.md",
+  "linksUpdated": [
+    { "file": "<vault>/00-Index-MOC.md", "count": 1 },
+    { "file": "<vault>/02-Areas/note-b.md", "count": 1 }
+  ]
+}
+```
+
+Errors:
+
+- `move_note: path must end in .md: <input>` (either side).
+- `move_note: path escapes the vault: <input>` (either side).
+- `move_note: source does not exist: <oldPath>`
+- `move_note: destination already exists: <newPath>` — `move_note`
+  refuses to clobber an existing file.
+
+---
+
+### update_frontmatter
+
+> Update YAML frontmatter on an existing note without touching the body. Defaults to a shallow merge with existing frontmatter.
+
+**Input:**
+
+| Field   | Type                    | Required | Default | Notes                                          |
+| ------- | ----------------------- | -------- | ------- | ---------------------------------------------- |
+| `path`  | string                  | yes      | —       | absolute or vault-relative; must end in `.md`  |
+| `data`  | object (string→unknown) | yes      | —       | frontmatter fields to set                      |
+| `merge` | boolean                 | no       | `true`  | `false` replaces existing frontmatter entirely |
+
+**Output:**
+
+```ts
+interface UpdateFrontmatterOutput {
+  updated: true;
+  path: string;
+  frontmatter: Record<string, unknown>; // the resulting frontmatter
+}
+```
+
+**Behavior:**
+
+- The note is parsed with `gray-matter`, so notes without an existing
+  frontmatter block are supported (a fresh `---` block is added at the
+  top, ahead of the body).
+- With `merge: true` (default), the existing frontmatter object is
+  spread first and then overwritten by `data`. This is a **shallow**
+  merge — array values are replaced, not concatenated.
+- With `merge: false`, the resulting frontmatter is exactly `data`;
+  every previously stored field is dropped.
+- The body content is preserved byte-for-byte by `matter.stringify`.
+
+**Request:**
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 21,
+  "method": "tools/call",
+  "params": {
+    "name": "update_frontmatter",
+    "arguments": {
+      "path": "01-Projects/project-x.md",
+      "data": { "status": "done", "completedAt": "2026-05-22" }
+    }
+  }
+}
+```
+
+**Response (unwrapped):**
+
+```json
+{
+  "updated": true,
+  "path": "<vault>/01-Projects/project-x.md",
+  "frontmatter": {
+    "title": "Project X",
+    "tags": ["project"],
+    "status": "done",
+    "completedAt": "2026-05-22"
+  }
+}
+```
+
+Errors:
+
+- `update_frontmatter: path must end in .md: <input>`
+- `update_frontmatter: path escapes the vault: <input>`
+- `update_frontmatter: file does not exist: <input>`
+
+---
+
+### append_to_note
+
+> Append text to an existing note. A single newline is inserted between the existing content and the appended chunk.
+
+**Input:**
+
+| Field     | Type   | Required | Default | Notes                                          |
+| --------- | ------ | -------- | ------- | ---------------------------------------------- |
+| `path`    | string | yes      | —       | absolute or vault-relative; must end in `.md`  |
+| `content` | string | yes      | —       | text to append (no automatic trailing newline) |
+
+**Output:**
+
+```ts
+interface AppendToNoteOutput {
+  appended: true;
+  path: string;
+}
+```
+
+The on-disk result is `existing + "\n" + content`. There is no leading
+or trailing newline padding beyond that single separator, so callers
+that want a blank line between entries should prepend `"\n"` to
+`content`.
+
+**Request:**
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 22,
+  "method": "tools/call",
+  "params": {
+    "name": "append_to_note",
+    "arguments": {
+      "path": "00-Inbox.md",
+      "content": "- 2026-05-22 quick note from MCP client"
+    }
+  }
+}
+```
+
+**Response (unwrapped):**
+
+```json
+{
+  "appended": true,
+  "path": "<vault>/00-Inbox.md"
+}
+```
+
+Errors:
+
+- `append_to_note: path must end in .md: <input>`
+- `append_to_note: path escapes the vault: <input>`
+- `append_to_note: file does not exist: <input>`
 
 ---
 

@@ -2,18 +2,22 @@
 
 `foam-notes-mcp` is a Model Context Protocol (MCP) server that exposes a
 [Foam](https://foambubble.github.io/)-style Markdown vault to MCP clients
-(Claude Desktop, Cursor, Kiro, …) over stdio. It ships 16 tools — six keyword
+(Claude Desktop, Cursor, Kiro, …) over stdio. It ships 22 tools — six keyword
 (ripgrep-backed), six graph (graphology + PageRank), three semantic
-(`sqlite-vec` + local `@huggingface/transformers` embeddings), and one hybrid
-(reciprocal-rank fusion with a PageRank rerank) — plus the `foam://graph`
-resource for external visualization.
+(`sqlite-vec` + local `@huggingface/transformers` embeddings), one hybrid
+(reciprocal-rank fusion with a PageRank rerank), and six write tools that
+mutate `.md` files inside the vault — plus the `foam://graph` resource for
+external visualization.
 
-The server is **read-only against the vault**. Only the cache directory
-(`./.foam-mcp/` by default) is ever written to. Startup loads configuration,
-scans the vault to build an in-memory graph, opens the sqlite-vec store, and
-optionally starts a file watcher that incrementally updates both the graph and
-the semantic index on `.md` changes. No network listener is opened; the single
-outbound call is the first-run HuggingFace model download.
+The vault write surface is **explicit and named**: only the six write tools
+in `src/write/` may modify `.md` files, and every write goes through a
+single guard that requires a `.md` extension and a vault-bounded realpath.
+Cache writes are confined to `./.foam-mcp/` (default; `FOAM_CACHE_DIR`).
+Startup loads configuration, scans the vault to build an in-memory graph,
+opens the sqlite-vec store, and optionally starts a file watcher that
+incrementally updates both the graph and the semantic index on `.md`
+changes. No network listener is opened; the single outbound call is the
+first-run HuggingFace model download.
 
 ## At a glance
 
@@ -22,7 +26,7 @@ MCP client (Claude, Cursor, Kiro, …)
            ↕ stdio JSON-RPC
 ┌───────────────────────────────────────────────────────────────┐
 │  server.ts  (McpServer + StdioServerTransport)                │
-│    · registers 15 generic tools + build_index (progress)      │
+│    · registers 21 generic tools + build_index (progress)      │
 │    · registers foam://graph resource                          │
 │    · boots watcher (opt-out via FOAM_WATCHER=0)               │
 ├───────────────────────────────────────────────────────────────┤
@@ -37,6 +41,10 @@ MCP client (Claude, Cursor, Kiro, …)
 │   6 tools          │   in-memory      │   transformers (ONNX) │
 │                    │   PageRank       │   sqlite-vec store    │
 ├────────────────────┴──────────────────┴───────────────────────┤
+│  write/  — 6 write tools (.md-only, vault-bounded)            │
+│    create / edit / delete / move / append / frontmatter       │
+│    link-updater (move_note rewrites)                          │
+├───────────────────────────────────────────────────────────────┤
 │  parse/  (markdown, frontmatter, tags, tasks, wikilink)       │
 │  resolver.ts (Foam-inspired resolution ladder)                │
 │  path-util.ts (glob→regex, realpath vault guard)              │
@@ -56,7 +64,7 @@ External stores   : ./.foam-mcp/semantic/index.sqlite (sqlite-vec)
 - `src/config.ts` — env-var parsing, Windows rejection, ripgrep presence
   check, vault / cache realpath resolution, overlap guard.
 - `src/cache.ts` — `./.foam-mcp/` layout, fingerprinting, atomic writes.
-  The **sole** permitted writer in `src/` (Decision #23).
+  One of four allow-listed writer modules in `src/` (Decision #23).
 - `src/errors.ts` — `ToolValidationError`, `GraphResourceTooLargeError`
   (leaves — no project imports).
 - `src/path-util.ts` — `isInsideVault` / `isInsideVaultAsync` (realpath-safe),
@@ -80,6 +88,13 @@ External stores   : ./.foam-mcp/semantic/index.sqlite (sqlite-vec)
   (3 semantic tools).
 - `src/hybrid/tools.ts` — `hybrid_search`: RRF fusion + multiplicative
   PageRank rerank.
+- `src/write/` — `tools.ts` (six write tools:
+  `create_note`, `edit_note`, `delete_note`, `move_note`,
+  `update_frontmatter`, `append_to_note`; all gated by a single
+  `.md`-only, vault-bounded `resolveAndValidatePath` guard) and
+  `link-updater.ts` (basename-based wikilink rewrite used by
+  `move_note`). Both modules are allow-listed by the write-boundary
+  audit.
 - `src/resources/graph.ts` — `foam://graph` resource, size-capped.
 - `src/tools/index.ts` — central `TOOL_HANDLERS`, `TOOL_METADATA`,
   `TOOL_ZOD_SHAPES`, and `ToolContext` shape.
@@ -90,31 +105,34 @@ The layer rules are enforced at CI time by `.dependency-cruiser.cjs`. The
 table below is the consolidated view; the rule names and comments are
 verbatim from the config.
 
-| Layer                             | May import from                                                                | Must not import from                                                            |
-| --------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| `parse/*`                         | node built-ins, npm deps, `errors.ts`                                          | `keyword/`, `graph/`, `semantic/`, `hybrid/`, `tools/`, `resources/`, `watcher` |
-| `resolver.ts`                     | `parse/*`, `path-util.ts`, `errors.ts`, node built-ins, npm deps               | `keyword/`, `graph/`, `semantic/`, `hybrid/`, `tools/`, `resources/`, `watcher` |
-| `keyword/`                        | `parse/*`, `resolver.ts`, `path-util.ts`, `cache.ts`, `config.ts`, `errors.ts` | `graph/`, `semantic/`, `hybrid/`, `tools/`, `resources/`, `watcher`             |
-| `graph/`                          | `parse/*`, `resolver.ts`, `path-util.ts`, `cache.ts`, `config.ts`, `errors.ts` | `keyword/`, `semantic/`, `hybrid/`, `tools/`, `resources/`, `watcher`           |
-| `semantic/`                       | `parse/*`, `resolver.ts`, `path-util.ts`, `cache.ts`, `config.ts`, `errors.ts` | `keyword/`, `graph/`, `hybrid/`, `tools/`, `resources/`, `watcher`              |
-| `hybrid/`                         | `keyword/`, `graph/`, `semantic/`, plus everything above                       | `tools/`, `resources/`, `watcher`                                               |
-| `tools/`, `resources/`, `watcher` | anything except `server.ts`                                                    | `server.ts`                                                                     |
-| `server.ts` (top)                 | anything                                                                       | nothing may import FROM it                                                      |
+| Layer                             | May import from                                                                | Must not import from                                                                      |
+| --------------------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `parse/*`                         | node built-ins, npm deps, `errors.ts`                                          | `keyword/`, `graph/`, `semantic/`, `hybrid/`, `tools/`, `resources/`, `watcher`, `write/` |
+| `resolver.ts`                     | `parse/*`, `path-util.ts`, `errors.ts`, node built-ins, npm deps               | `keyword/`, `graph/`, `semantic/`, `hybrid/`, `tools/`, `resources/`, `watcher`, `write/` |
+| `keyword/`                        | `parse/*`, `resolver.ts`, `path-util.ts`, `cache.ts`, `config.ts`, `errors.ts` | `graph/`, `semantic/`, `hybrid/`, `tools/`, `resources/`, `watcher`, `write/`             |
+| `graph/`                          | `parse/*`, `resolver.ts`, `path-util.ts`, `cache.ts`, `config.ts`, `errors.ts` | `keyword/`, `semantic/`, `hybrid/`, `tools/`, `resources/`, `watcher`, `write/`           |
+| `semantic/`                       | `parse/*`, `resolver.ts`, `path-util.ts`, `cache.ts`, `config.ts`, `errors.ts` | `keyword/`, `graph/`, `hybrid/`, `tools/`, `resources/`, `watcher`, `write/`              |
+| `hybrid/`                         | `keyword/`, `graph/`, `semantic/`, plus everything above                       | `tools/`, `resources/`, `watcher`, `write/`                                               |
+| `write/`                          | `parse/*`, `graph/` (read-only graph types), `path-util.ts`, `errors.ts`       | `keyword/`, `semantic/`, `hybrid/`, `tools/`, `resources/`, `watcher`                     |
+| `tools/`, `resources/`, `watcher` | anything except `server.ts`                                                    | `server.ts`                                                                               |
+| `server.ts` (top)                 | anything                                                                       | nothing may import FROM it                                                                |
 
 Rule comments, verbatim from `.dependency-cruiser.cjs`:
 
 - `parse-cannot-depend-on-features` — "parse/ is a leaf layer; must not import
-  from keyword/, graph/, semantic/, hybrid/, tools/, resources/, or watcher"
+  from keyword/, graph/, semantic/, hybrid/, tools/, resources/, watcher, or write/"
 - `resolver-cannot-depend-on-features` — "resolver.ts must not import from any
   sibling feature layer"
 - `keyword-cannot-depend-on-siblings` — "keyword/ must not import from graph/,
-  semantic/, hybrid/, tools/, resources/"
+  semantic/, hybrid/, tools/, resources/, or write/"
 - `graph-cannot-depend-on-siblings` — "graph/ must not import from keyword/,
-  semantic/, hybrid/, tools/, resources/"
+  semantic/, hybrid/, tools/, resources/, or write/"
 - `semantic-cannot-depend-on-siblings` — "semantic/ must not import from
-  keyword/, graph/, hybrid/, tools/, resources/"
+  keyword/, graph/, hybrid/, tools/, resources/, or write/"
 - `hybrid-cannot-depend-on-upper` — "hybrid/ must not import from tools/,
-  resources/, or server.ts"
+  resources/, write/, or server.ts"
+- `write-cannot-depend-on-restricted` — "write/ must not import from keyword/,
+  semantic/, hybrid/, tools/, resources/"
 - `nothing-depends-on-server` — "server.ts is the entrypoint; must not be
   imported"
 
@@ -262,10 +280,15 @@ the cache is the semantic layer (sqlite file + HF model downloads).
 These are promises the code keeps. Every item below has a concrete
 enforcement point.
 
-- **Read-only against the vault** (Decision #23). Only `src/cache.ts` and
-  `src/semantic/store.ts` write to disk; enforced by
+- **Bounded write surface** (Decision #23). Filesystem writes are
+  restricted to four allow-listed modules — `src/cache.ts`,
+  `src/semantic/store.ts`, `src/write/tools.ts`, and
+  `src/write/link-updater.ts`; enforced by
   [`scripts/check-write-boundary.sh`](../scripts/check-write-boundary.sh)
-  as a CI gate.
+  as a CI gate. Vault-targeted writes (the six write tools) additionally
+  pass through `resolveAndValidatePath`, which requires a `.md` extension
+  and a vault-bounded realpath; cache writes are confined to
+  `<FOAM_CACHE_DIR>` by `src/cache.ts`.
 - **`FOAM_CACHE_DIR` must not overlap `FOAM_VAULT_PATH`** (Decision #11;
   M3 Wave 6, commit 3a0ea92). Enforced in `src/config.ts::loadConfig` —
   the server refuses to boot if either path is a prefix of the other.

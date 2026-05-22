@@ -11,7 +11,98 @@ producing feedback; see `docs/PLAN.md` for the roadmap to v0.2 and v0.3.
 
 ## [Unreleased]
 
-None. Next release is v0.1.3 below.
+None.
+
+## [0.2.1] - 2026-05-21
+
+### Fixed
+
+- Security: bumped transitive dependencies to clear known
+  vulnerabilities surfaced by `npm run quality:security`. No runtime
+  behavior or tool-surface changes.
+
+## [0.2.0] - 2026-05-21
+
+### Added
+
+- Six write tools, raising the tool count from 16 to **22**:
+  - `create_note` — create a new `.md` note (parent dirs auto-created;
+    fails if the file exists).
+  - `edit_note` — replace the entire content of an existing note.
+  - `delete_note` — remove a note and report inbound wikilinks that
+    became broken as a result.
+  - `move_note` — rename or relocate a note and rewrite wikilinks in
+    every note that referenced it (basename-based rewrite via
+    `src/write/link-updater.ts`).
+  - `update_frontmatter` — shallow-merge (default) or replace the YAML
+    frontmatter on an existing note without touching the body.
+  - `append_to_note` — append text to an existing note with a single
+    newline separator.
+- Single vault-write guard (`resolveAndValidatePath`): every write tool
+  rejects non-`.md` paths and paths whose realpath escapes
+  `FOAM_VAULT_PATH`.
+
+### Changed
+
+- **Trust boundary loosened from "read-only against the vault" to
+  "explicit, named write surface."** The keyword, graph, semantic, and
+  hybrid layers remain pure readers; only the new `src/write/` modules
+  are permitted to mutate `.md` files.
+- Write-boundary CI audit
+  ([`scripts/check-write-boundary.sh`](./scripts/check-write-boundary.sh))
+  now allow-lists `src/write/tools.ts` and `src/write/link-updater.ts`
+  in addition to `src/cache.ts` and `src/semantic/store.ts`. Any other
+  module performing a filesystem write still fails the gate.
+- Layer rules in `.dependency-cruiser.cjs` extended with a `write/`
+  layer: `write/` may import from `parse/`, `graph/` (read-only graph
+  types for backlink lookup in `move_note`), `path-util.ts`, and
+  `errors.ts`; it must not import from `keyword/`, `semantic/`,
+  `hybrid/`, `tools/`, `resources/`, or `watcher`.
+- `tests/tools/schemas.test.ts` updated to expect 22 tools (was 16).
+
+## [0.1.6] - 2026-05-08
+
+### Changed
+
+- Tool and parameter descriptions in `TOOL_METADATA` /
+  `TOOL_ZOD_SHAPES` rewritten for MCP client discoverability — every
+  tool description now states what the tool does, when to call it
+  instead of a generic alternative (e.g. `search_notes` over `grep`,
+  `get_note` over reading `.md` directly), and how its output is
+  shaped. No on-wire schema changes.
+- Internal refactor: parameter-heavy functions across `keyword/`,
+  `graph/`, and `semantic/` consolidated onto explicit context objects
+  (`KeywordToolContext`, `GraphToolContext`, `SemanticToolContext`,
+  `HybridToolContext`) to keep `tools/index.ts` dispatch flat.
+- `graph/` builder factored: `collectAmbiguousLinks` and
+  `edgeAttrsFromLink` extracted to eliminate jscpd duplication.
+
+### Added
+
+- Property-based test suites (fast-check) for `parse/wikilink.ts`,
+  `path-util.ts`, and `parse/tags.ts`.
+
+## [0.1.5] - 2026-05-08
+
+### Fixed
+
+- Default `FOAM_CACHE_DIR` now resolves relative to the vault
+  (`<FOAM_VAULT_PATH>/.foam-mcp/`) instead of the process CWD. IDEs
+  and MCP clients launch the server with `cwd=/`, which previously
+  caused the default cache to materialize at the filesystem root. The
+  vault-relative default is safe: the graph builder skips dotdirs and
+  the watcher only indexes `.md` files. Explicit `FOAM_CACHE_DIR`
+  values are still honored unchanged.
+
+## [0.1.4] - 2026-05-08
+
+### Fixed
+
+- CI/publish: bumped the publish workflow to Node 24 to satisfy npm's
+  OIDC trusted-publisher requirements. v0.1.3 was published before npm
+  tightened the supported Node range; v0.1.4 is the first release that
+  publishes cleanly on the current trusted-publisher matrix. No
+  runtime changes.
 
 ## [0.1.3] - 2026-05-08
 
@@ -114,7 +205,12 @@ None. Next release is v0.1.3 below.
 
 > ⚠️ The v0.1.0 tag was created and CI ran successfully, but the `npm publish` step failed with a 404 on the unscoped package name. **0.1.0 was never published to npm**; 0.1.1 is the first successfully published release. The tag remains in the repository history as a marker for that attempt.
 
-[Unreleased]: https://github.com/fbdo/foam-notes-mcp/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/fbdo/foam-notes-mcp/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/fbdo/foam-notes-mcp/releases/tag/v0.2.1
+[0.2.0]: https://github.com/fbdo/foam-notes-mcp/releases/tag/v0.2.0
+[0.1.6]: https://github.com/fbdo/foam-notes-mcp/releases/tag/v0.1.6
+[0.1.5]: https://github.com/fbdo/foam-notes-mcp/releases/tag/v0.1.5
+[0.1.4]: https://github.com/fbdo/foam-notes-mcp/releases/tag/v0.1.4
 [0.1.3]: https://github.com/fbdo/foam-notes-mcp/releases/tag/v0.1.3
 [0.1.2]: https://github.com/fbdo/foam-notes-mcp/releases/tag/v0.1.2
 [0.1.1]: https://github.com/fbdo/foam-notes-mcp/releases/tag/v0.1.1
