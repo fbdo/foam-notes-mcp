@@ -11,7 +11,30 @@ producing feedback; see `docs/PLAN.md` for the roadmap to v0.2 and v0.3.
 
 ## [Unreleased]
 
-None.
+### Added
+
+- Three new write tools, raising the tool count from 22 to **25**:
+  - `edit_note_section` — patch a note via exact-string find-and-replace.
+    Default contract requires the search string to appear exactly once;
+    `replaceAll: true` is the explicit escape hatch for multi-replace.
+    Replaces the prior "read-then-edit_note" pattern for partial edits.
+  - `move_folder` — relocate a directory subtree. Rewrites
+    path-prefixed wikilinks (`[[01-Projects/foo]]`) in notes outside
+    the moved subtree; bare-basename wikilinks (`[[foo]]`) are left
+    alone because the resolver still finds them. Cross-filesystem
+    moves fall back to copy + delete on `EXDEV`.
+  - `delete_folder` — recursively delete a folder. Requires explicit
+    `recursive: true`. Reports inbound wikilinks from notes outside
+    the subtree as `{ source, line, target }` triples; the agent
+    repairs each one (typically via `edit_note_section`). Same
+    "report, don't auto-fix" contract as `delete_note`.
+- `WriteToolContext.cacheDir` field exposed at boot, used by
+  `move_folder` and `delete_folder` to refuse operating on any folder
+  that contains `FOAM_CACHE_DIR`.
+
+### Changed
+
+- Schema and inspector smoke-test counts updated from 22 to 25 tools.
 
 ## [0.2.1] - 2026-05-21
 

@@ -85,18 +85,27 @@ import {
 import {
   appendToNote,
   createNote,
+  deleteFolder,
   deleteNote,
   editNote,
+  editNoteSection,
+  moveFolder,
   moveNote,
   updateFrontmatter,
   type AppendToNoteInput,
   type AppendToNoteOutput,
   type CreateNoteInput,
   type CreateNoteOutput,
+  type DeleteFolderInput,
+  type DeleteFolderOutput,
   type DeleteNoteInput,
   type DeleteNoteOutput,
   type EditNoteInput,
   type EditNoteOutput,
+  type EditNoteSectionInput,
+  type EditNoteSectionOutput,
+  type MoveFolderInput,
+  type MoveFolderOutput,
   type MoveNoteInput,
   type MoveNoteOutput,
   type UpdateFrontmatterInput,
@@ -202,6 +211,10 @@ export const TOOL_METADATA = {
     description:
       "Replace the content of an existing note in the user's knowledge base. Provide the full new content — this overwrites the entire note. Use this instead of editing .md files directly to ensure knowledge graph consistency.",
   },
+  edit_note_section: {
+    description:
+      "Patch an existing note by exact-string find-and-replace. Provide oldText (must appear in the note) and newText (replacement, may be empty to delete). By default oldText must appear exactly once; pass replaceAll: true to replace every occurrence. Prefer this over edit_note when changing only part of a note — it avoids re-sending the whole body and is safer under concurrent edits.",
+  },
   delete_note: {
     description:
       "Remove a note from the user's knowledge base. Returns a list of other notes whose wikilinks now point to a non-existent target (broken links created by the deletion). Use this instead of deleting files directly.",
@@ -209,6 +222,14 @@ export const TOOL_METADATA = {
   move_note: {
     description:
       "Move or rename a note in the user's knowledge base. Automatically updates all wikilinks across other notes that reference it, maintaining link integrity. Use this instead of filesystem move — it preserves knowledge graph connections.",
+  },
+  move_folder: {
+    description:
+      "Move or rename a folder inside the user's knowledge base. Relocates every note in the subtree and rewrites path-prefixed wikilinks (e.g. `[[01-Projects/foo]]`) in notes outside the moved folder; bare-basename wikilinks (`[[foo]]`) are left alone because the resolver still finds them. Use this instead of filesystem mv to keep cross-folder references valid.",
+  },
+  delete_folder: {
+    description:
+      "Recursively delete a folder from the user's knowledge base. Requires recursive: true to confirm subtree deletion. Returns the inbound wikilinks that became broken — references from notes OUTSIDE the deleted folder, with their source path, line, and the deleted target. The agent decides how to repair each broken link (usually via edit_note_section). Intra-folder links are co-deleted and not reported.",
   },
   update_frontmatter: {
     description:
@@ -250,8 +271,11 @@ export const TOOL_HANDLERS: {
   readonly hybrid_search: ToolHandler<HybridSearchInput, HybridSearchOutput>;
   readonly create_note: ToolHandler<CreateNoteInput, CreateNoteOutput>;
   readonly edit_note: ToolHandler<EditNoteInput, EditNoteOutput>;
+  readonly edit_note_section: ToolHandler<EditNoteSectionInput, EditNoteSectionOutput>;
   readonly delete_note: ToolHandler<DeleteNoteInput, DeleteNoteOutput>;
   readonly move_note: ToolHandler<MoveNoteInput, MoveNoteOutput>;
+  readonly move_folder: ToolHandler<MoveFolderInput, MoveFolderOutput>;
+  readonly delete_folder: ToolHandler<DeleteFolderInput, DeleteFolderOutput>;
   readonly update_frontmatter: ToolHandler<UpdateFrontmatterInput, UpdateFrontmatterOutput>;
   readonly append_to_note: ToolHandler<AppendToNoteInput, AppendToNoteOutput>;
 } = {
@@ -278,8 +302,11 @@ export const TOOL_HANDLERS: {
   hybrid_search: (input, ctx) => hybridSearch(input, ctx.hybrid),
   create_note: (input, ctx) => createNote(input, ctx.write),
   edit_note: (input, ctx) => editNote(input, ctx.write),
+  edit_note_section: (input, ctx) => editNoteSection(input, ctx.write),
   delete_note: (input, ctx) => deleteNote(input, ctx.write),
   move_note: (input, ctx) => moveNote(input, ctx.write),
+  move_folder: (input, ctx) => moveFolder(input, ctx.write),
+  delete_folder: (input, ctx) => deleteFolder(input, ctx.write),
   update_frontmatter: (input, ctx) => updateFrontmatter(input, ctx.write),
   append_to_note: (input, ctx) => appendToNote(input, ctx.write),
 } as const;
@@ -401,6 +428,20 @@ export const TOOL_ZOD_SHAPES = {
     path: z.string().min(1).describe(NOTE_PATH_DESC),
     content: z.string().describe("Complete new markdown content (replaces entire file)."),
   },
+  edit_note_section: {
+    path: z.string().min(1).describe(NOTE_PATH_DESC),
+    oldText: z
+      .string()
+      .min(1)
+      .describe(
+        "Exact substring to replace; must appear in the note. Default: must appear exactly once.",
+      ),
+    newText: z.string().describe("Replacement content. May be empty to delete the matched range."),
+    replaceAll: z
+      .boolean()
+      .optional()
+      .describe("If true, replace every occurrence of oldText (default false)."),
+  },
   delete_note: {
     path: z.string().min(1).describe(NOTE_PATH_DESC),
   },
@@ -415,6 +456,24 @@ export const TOOL_ZOD_SHAPES = {
       .describe(
         "Desired vault-relative path (must end in .md). Parent directories are created automatically.",
       ),
+  },
+  move_folder: {
+    oldPath: z
+      .string()
+      .min(1)
+      .describe("Current vault-relative folder path (must NOT end in .md)."),
+    newPath: z
+      .string()
+      .min(1)
+      .describe(
+        "Desired vault-relative folder path (must NOT end in .md). Parent directories are created automatically.",
+      ),
+  },
+  delete_folder: {
+    path: z.string().min(1).describe("Vault-relative folder path to delete (must NOT end in .md)."),
+    recursive: z
+      .boolean()
+      .describe("Required. Must be true to delete a non-empty folder; explicit confirmation."),
   },
   update_frontmatter: {
     path: z.string().min(1).describe(NOTE_PATH_DESC),

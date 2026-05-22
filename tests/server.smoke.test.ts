@@ -126,8 +126,8 @@ describe("server (smoke)", () => {
     expect(b).toBeInstanceOf(McpServer);
   });
 
-  it("TOOL_METADATA exposes exactly 22 tools (6 keyword + 6 graph + 3 semantic + 1 hybrid + 6 write)", () => {
-    expect(Object.keys(TOOL_METADATA).length).toBe(22);
+  it("TOOL_METADATA exposes exactly 25 tools (6 keyword + 6 graph + 3 semantic + 1 hybrid + 9 write)", () => {
+    expect(Object.keys(TOOL_METADATA).length).toBe(25);
   });
 
   it("TOOL_HANDLERS includes the 3 semantic tools and the hybrid tool", () => {

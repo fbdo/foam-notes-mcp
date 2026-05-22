@@ -1,9 +1,9 @@
 # Tools
 
 This document is the per-tool contract reference for foam-notes-mcp.
-The server exposes **22 tools** and **1 resource** over MCP stdio:
+The server exposes **25 tools** and **1 resource** over MCP stdio:
 six keyword tools, six graph tools, three semantic tools, one hybrid
-tool, and six write tools.
+tool, and nine write tools.
 
 - User intro: see [README.md](../README.md).
 - Architecture: see [ARCHITECTURE.md](./ARCHITECTURE.md).
@@ -58,8 +58,11 @@ which the server maps to `McpError(InvalidRequest, …)`.
 - [Write tools](#write-tools)
   - [create_note](#create_note)
   - [edit_note](#edit_note)
+  - [edit_note_section](#edit_note_section)
   - [delete_note](#delete_note)
   - [move_note](#move_note)
+  - [move_folder](#move_folder)
+  - [delete_folder](#delete_folder)
   - [update_frontmatter](#update_frontmatter)
   - [append_to_note](#append_to_note)
 - [Resources](#resources)
@@ -1192,6 +1195,77 @@ Errors:
 
 ---
 
+### edit_note_section
+
+> Patch an existing note by exact-string find-and-replace. By default the search string must appear exactly once; pass `replaceAll: true` to replace every occurrence.
+
+**Input:**
+
+| Field        | Type    | Required | Default | Notes                                                               |
+| ------------ | ------- | -------- | ------- | ------------------------------------------------------------------- |
+| `path`       | string  | yes      | —       | absolute or vault-relative; must end in `.md`                       |
+| `oldText`    | string  | yes      | —       | non-empty; must appear in the note exactly once unless `replaceAll` |
+| `newText`    | string  | yes      | —       | replacement content; empty string is allowed (effectively delete)   |
+| `replaceAll` | boolean | no       | `false` | when `true`, every occurrence of `oldText` is replaced              |
+
+**Output:**
+
+```ts
+interface EditNoteSectionOutput {
+  updated: true;
+  path: string; // absolute, normalized
+  replacements: number; // count of edits applied (>=1)
+}
+```
+
+**Behavior:**
+
+- Exact-byte string match. No regex, no whitespace normalization, no
+  fuzzy matching — the caller must read the note before patching.
+- `newText === ""` is the supported way to delete content.
+- File contents outside the matched range are preserved byte-for-byte.
+- The watcher (200 ms debounce) picks up the change and runs incremental
+  graph + semantic updates.
+
+**Request:**
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 17,
+  "method": "tools/call",
+  "params": {
+    "name": "edit_note_section",
+    "arguments": {
+      "path": "01-Projects/project-x.md",
+      "oldText": "## Status\n\nIn progress\n",
+      "newText": "## Status\n\nDone — 2026-05-22\n"
+    }
+  }
+}
+```
+
+**Response (unwrapped):**
+
+```json
+{
+  "updated": true,
+  "path": "<vault>/01-Projects/project-x.md",
+  "replacements": 1
+}
+```
+
+Errors:
+
+- `edit_note_section: path must end in .md: <input>`
+- `edit_note_section: path escapes the vault: <input>`
+- `edit_note_section: file does not exist: <input>`
+- `edit_note_section: 'oldText' must be a non-empty string`
+- `edit_note_section: 'oldText' not found in note`
+- `edit_note_section: 'oldText' appears <n> times; pass replaceAll: true or include more surrounding context to make it unique`
+
+---
+
 ### delete_note
 
 > Remove a note from the vault and report any inbound wikilinks that became broken as a result.
@@ -1339,6 +1413,183 @@ Errors:
 - `move_note: source does not exist: <oldPath>`
 - `move_note: destination already exists: <newPath>` — `move_note`
   refuses to clobber an existing file.
+
+---
+
+### move_folder
+
+> Rename or relocate a directory inside the vault. Rewrites path-prefixed wikilinks (e.g. `[[01-Projects/foo]]`) in notes outside the moved subtree; bare-basename wikilinks (`[[foo]]`) are left alone because the resolver still finds them.
+
+**Input:**
+
+| Field     | Type   | Required | Default | Notes                                           |
+| --------- | ------ | -------- | ------- | ----------------------------------------------- |
+| `oldPath` | string | yes      | —       | vault-relative directory; must NOT end in `.md` |
+| `newPath` | string | yes      | —       | vault-relative directory; must NOT end in `.md` |
+
+**Output:**
+
+```ts
+interface MoveFolderOutput {
+  moved: true;
+  oldPath: string; // absolute
+  newPath: string; // absolute
+  notesMoved: number; // total .md files relocated
+  linksUpdated: Array<{
+    file: string; // absolute path of the rewritten source note
+    count: number; // path-prefixed wikilinks rewritten in that file
+  }>;
+}
+```
+
+**Behavior:**
+
+- Both paths must resolve inside the vault and must NOT end in `.md`.
+  Either side ending in `.md` is rejected up front.
+- Refuses to clobber an existing destination.
+- Refuses to move the vault root itself or a folder that contains
+  `FOAM_CACHE_DIR`.
+- Refuses if the destination is inside the source folder.
+- Same-filesystem moves use `rename`; cross-filesystem moves fall back
+  to recursive copy + delete (`EXDEV` recovery).
+- After the move, scans the in-memory graph for inbound edges from notes
+  **outside** the moved subtree. Path-prefixed wikilinks whose target
+  begins with the old folder prefix are rewritten with the new prefix;
+  aliases and headings are preserved. Bare-basename wikilinks
+  (`[[foo]]`) are deliberately left alone — the resolver still finds
+  them after the move.
+- Source notes that fail to read or write are silently skipped (best-
+  effort, same policy as `move_note`) and omitted from `linksUpdated`.
+
+**Request:**
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 18,
+  "method": "tools/call",
+  "params": {
+    "name": "move_folder",
+    "arguments": {
+      "oldPath": "01-Projects",
+      "newPath": "04-Archives/01-Projects"
+    }
+  }
+}
+```
+
+**Response (unwrapped):**
+
+```json
+{
+  "moved": true,
+  "oldPath": "<vault>/01-Projects",
+  "newPath": "<vault>/04-Archives/01-Projects",
+  "notesMoved": 12,
+  "linksUpdated": [
+    { "file": "<vault>/00-Index-MOC.md", "count": 3 },
+    { "file": "<vault>/02-Areas/note-a.md", "count": 1 }
+  ]
+}
+```
+
+Errors:
+
+- `move_folder: path must not end in .md: <input>` (either side).
+- `move_folder: path escapes the vault: <input>` (either side).
+- `move_folder: source does not exist: <oldPath>`
+- `move_folder: source is not a directory: <oldPath>`
+- `move_folder: destination already exists: <newPath>`
+- `move_folder: cannot move the vault root`
+- `move_folder: cannot move a folder that contains FOAM_CACHE_DIR (<cacheDir>)`
+- `move_folder: destination must not be inside the source folder`
+
+---
+
+### delete_folder
+
+> Recursively delete a folder. Reports inbound wikilinks from notes outside the subtree that became broken — the agent decides how to repair each one (typically via `edit_note_section`).
+
+**Input:**
+
+| Field       | Type    | Required | Default | Notes                                                                    |
+| ----------- | ------- | -------- | ------- | ------------------------------------------------------------------------ |
+| `path`      | string  | yes      | —       | vault-relative directory; must NOT end in `.md`                          |
+| `recursive` | boolean | yes      | —       | required; must be `true` to delete a non-empty folder (explicit confirm) |
+
+**Output:**
+
+```ts
+interface DeleteFolderOutput {
+  deleted: true;
+  path: string; // absolute
+  notesDeleted: number; // count of .md files removed
+  brokenLinks: Array<{
+    source: string; // absolute path of the surviving referencing note
+    line: number; // 1-indexed
+    target: string; // absolute path of the deleted note that was referenced
+  }>;
+}
+```
+
+**Behavior:**
+
+- Same vault-bounding + non-`.md` checks as `move_folder`. Refuses to
+  delete the vault root or a folder that contains `FOAM_CACHE_DIR`.
+- `recursive` must be set explicitly. Passing `recursive: false` against
+  a non-empty folder errors out; passing it against an empty folder
+  succeeds and removes the empty directory.
+- Computes `brokenLinks` from the in-memory graph BEFORE deletion: for
+  every note in the folder, every inbound edge from a note **outside**
+  the subtree becomes one entry with `source`, `line`, and `target`.
+  Placeholder edges and intra-subtree edges are excluded.
+- Subtree is removed via `fs.rm({ recursive: true })` after the broken-
+  link snapshot is captured.
+
+**Request:**
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 19,
+  "method": "tools/call",
+  "params": {
+    "name": "delete_folder",
+    "arguments": { "path": "04-Archives/old-stuff", "recursive": true }
+  }
+}
+```
+
+**Response (unwrapped):**
+
+```json
+{
+  "deleted": true,
+  "path": "<vault>/04-Archives/old-stuff",
+  "notesDeleted": 8,
+  "brokenLinks": [
+    {
+      "source": "<vault>/00-Index-MOC.md",
+      "line": 12,
+      "target": "<vault>/04-Archives/old-stuff/legacy-note.md"
+    }
+  ]
+}
+```
+
+Errors:
+
+- `delete_folder: path must not end in .md: <input>`
+- `delete_folder: path escapes the vault: <input>`
+- `delete_folder: folder does not exist: <input>`
+- `delete_folder: not a directory: <input>`
+- `delete_folder: folder is not empty; pass recursive: true to delete <n> notes`
+- `delete_folder: cannot delete the vault root`
+- `delete_folder: cannot delete a folder that contains FOAM_CACHE_DIR (<cacheDir>)`
+
+`delete_folder` does not rewrite the surviving source notes. The agent
+should iterate over `brokenLinks` and call `edit_note_section` on each
+entry to fix or remove the dangling reference.
 
 ---
 

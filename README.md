@@ -28,7 +28,7 @@ after a one-time embedding-model download.
 
 ## Features
 
-- 22 MCP tools plus 1 resource (`foam://graph`) — see [Tools](#tools).
+- 25 MCP tools plus 1 resource (`foam://graph`) — see [Tools](#tools).
 - Keyword full-text search powered by ripgrep (bundled via
   `@vscode/ripgrep`, no separate install).
 - Graph layer over wikilinks: backlinks, neighbors, shortest path,
@@ -39,10 +39,11 @@ after a one-time embedding-model download.
   with an optional PageRank rerank.
 - Incremental file watcher (chokidar, 200 ms debounce window) keeps
   caches fresh as you edit.
-- Explicit, named write surface: six write tools (`create_note`,
-  `edit_note`, `delete_note`, `move_note`, `update_frontmatter`,
-  `append_to_note`) — every vault write is `.md`-only, vault-bounded,
-  and gated by a CI write-boundary audit.
+- Explicit, named write surface: nine write tools — file-level
+  (`create_note`, `edit_note`, `edit_note_section`, `delete_note`,
+  `move_note`, `update_frontmatter`, `append_to_note`) and folder-level
+  (`move_folder`, `delete_folder`). Every vault write is `.md`-only (or
+  vault-bounded directory), and gated by a CI write-boundary audit.
 - macOS and Linux (Windows is rejected at startup per
   [PLAN Decision #3](./docs/PLAN.md)).
 - Node.js >= 20.
@@ -77,10 +78,11 @@ model; no further network activity is required.
    [MCP client setup](#mcp-client-setup) below.
 3. From your client, call the `build_index` tool once to populate the
    semantic index.
-4. Use any of the 22 tools: keyword (`search_notes`, …), graph
+4. Use any of the 25 tools: keyword (`search_notes`, …), graph
    (`list_backlinks`, …), semantic (`semantic_search`),
    hybrid (`hybrid_search`), or write (`create_note`, `edit_note`,
-   `delete_note`, `move_note`, `update_frontmatter`, `append_to_note`).
+   `edit_note_section`, `delete_note`, `move_note`, `move_folder`,
+   `delete_folder`, `update_frontmatter`, `append_to_note`).
 
 ## MCP client setup
 
@@ -145,7 +147,7 @@ FOAM_VAULT_PATH=/Users/you/notes npx -y @fbdo/foam-notes-mcp
 
 ## Tools
 
-22 tools across five categories, plus 1 resource. Full per-tool input
+25 tools across five categories, plus 1 resource. Full per-tool input
 and output contracts live in [`docs/TOOLS.md`](./docs/TOOLS.md).
 
 | Category     | Tool                   | Purpose                                                                                                             |
@@ -166,10 +168,13 @@ and output contracts live in [`docs/TOOLS.md`](./docs/TOOLS.md).
 | Semantic     | `build_index`          | Build or refresh the semantic index; incremental by content hash, or `force: true` to rebuild from scratch.         |
 | Semantic     | `index_status`         | Embedder identity, dims, note/chunk counts, last-built timestamp, and an up-to-date signal.                         |
 | Hybrid (1)   | `hybrid_search`        | RRF fusion of keyword + semantic results with a PageRank rerank. Default weights `{sem: 0.6, kw: 0.2, graph: 0.2}`. |
-| Write (6)    | `create_note`          | Create a new `.md` note (creates parent dirs; fails if file exists).                                                |
+| Write (9)    | `create_note`          | Create a new `.md` note (creates parent dirs; fails if file exists).                                                |
 | Write        | `edit_note`            | Replace the entire content of an existing note.                                                                     |
+| Write        | `edit_note_section`    | Patch a note by exact-string find-and-replace; unique-match by default, `replaceAll` for multi.                     |
 | Write        | `delete_note`          | Remove a note; reports the inbound wikilinks that became broken.                                                    |
 | Write        | `move_note`            | Rename or relocate a note; rewrites wikilinks in every note that referenced it.                                     |
+| Write        | `move_folder`          | Move or rename a folder; rewrites path-prefixed wikilinks in notes outside the moved subtree.                       |
+| Write        | `delete_folder`        | Recursively delete a folder; reports broken wikilinks from notes outside the subtree (`recursive: true` required).  |
 | Write        | `update_frontmatter`   | Shallow-merge (default) or replace YAML frontmatter on an existing note without touching the body.                  |
 | Write        | `append_to_note`       | Append text to an existing note (single newline separator).                                                         |
 

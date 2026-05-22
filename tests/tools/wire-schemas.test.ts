@@ -76,8 +76,11 @@ const VALID_INPUTS: Record<string, Record<string, unknown>> = {
   hybrid_search: { query: "example" },
   create_note: { path: "test.md", content: "hello" },
   edit_note: { path: "test.md", content: "updated" },
+  edit_note_section: { path: "test.md", oldText: "old", newText: "new" },
   delete_note: { path: "test.md" },
   move_note: { oldPath: "old.md", newPath: "new.md" },
+  move_folder: { oldPath: "old-dir", newPath: "new-dir" },
+  delete_folder: { path: "old-dir", recursive: true },
   update_frontmatter: { path: "test.md", data: { title: "Test" } },
   append_to_note: { path: "test.md", content: "appended" },
 };
@@ -145,8 +148,8 @@ afterAll(async () => {
 });
 
 describe("wire schemas (tools/list)", () => {
-  it("server advertises all 22 tools", () => {
-    expect(listed.size).toBe(22);
+  it("server advertises all 25 tools", () => {
+    expect(listed.size).toBe(25);
     for (const name of Object.keys(TOOL_ZOD_SHAPES)) {
       expect(listed.has(name), `server should advertise ${name}`).toBe(true);
     }

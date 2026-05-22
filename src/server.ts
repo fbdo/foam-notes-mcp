@@ -115,6 +115,7 @@ export const buildToolContext = (
   const writeCtx: WriteToolContext = {
     vaultPath: config.vaultPath,
     graph,
+    cacheDir: config.cacheDir,
   };
   return {
     keyword,

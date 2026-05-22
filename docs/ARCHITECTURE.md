@@ -2,12 +2,12 @@
 
 `foam-notes-mcp` is a Model Context Protocol (MCP) server that exposes a
 [Foam](https://foambubble.github.io/)-style Markdown vault to MCP clients
-(Claude Desktop, Cursor, Kiro, …) over stdio. It ships 22 tools — six keyword
+(Claude Desktop, Cursor, Kiro, …) over stdio. It ships 25 tools — six keyword
 (ripgrep-backed), six graph (graphology + PageRank), three semantic
 (`sqlite-vec` + local `@huggingface/transformers` embeddings), one hybrid
-(reciprocal-rank fusion with a PageRank rerank), and six write tools that
-mutate `.md` files inside the vault — plus the `foam://graph` resource for
-external visualization.
+(reciprocal-rank fusion with a PageRank rerank), and nine write tools that
+mutate `.md` files and folders inside the vault — plus the `foam://graph`
+resource for external visualization.
 
 The vault write surface is **explicit and named**: only the six write tools
 in `src/write/` may modify `.md` files, and every write goes through a
@@ -26,7 +26,7 @@ MCP client (Claude, Cursor, Kiro, …)
            ↕ stdio JSON-RPC
 ┌───────────────────────────────────────────────────────────────┐
 │  server.ts  (McpServer + StdioServerTransport)                │
-│    · registers 21 generic tools + build_index (progress)      │
+│    · registers 24 generic tools + build_index (progress)      │
 │    · registers foam://graph resource                          │
 │    · boots watcher (opt-out via FOAM_WATCHER=0)               │
 ├───────────────────────────────────────────────────────────────┤
@@ -41,9 +41,11 @@ MCP client (Claude, Cursor, Kiro, …)
 │   6 tools          │   in-memory      │   transformers (ONNX) │
 │                    │   PageRank       │   sqlite-vec store    │
 ├────────────────────┴──────────────────┴───────────────────────┤
-│  write/  — 6 write tools (.md-only, vault-bounded)            │
-│    create / edit / delete / move / append / frontmatter       │
-│    link-updater (move_note rewrites)                          │
+│  write/  — 9 write tools (.md-only or vault-bounded folder)   │
+│    file ops:   create / edit / edit_section / delete /        │
+│                move / append / frontmatter                    │
+│    folder ops: move_folder / delete_folder                    │
+│    link-updater (move_note + move_folder rewrites)            │
 ├───────────────────────────────────────────────────────────────┤
 │  parse/  (markdown, frontmatter, tags, tasks, wikilink)       │
 │  resolver.ts (Foam-inspired resolution ladder)                │
@@ -88,13 +90,17 @@ External stores   : ./.foam-mcp/semantic/index.sqlite (sqlite-vec)
   (3 semantic tools).
 - `src/hybrid/tools.ts` — `hybrid_search`: RRF fusion + multiplicative
   PageRank rerank.
-- `src/write/` — `tools.ts` (six write tools:
-  `create_note`, `edit_note`, `delete_note`, `move_note`,
-  `update_frontmatter`, `append_to_note`; all gated by a single
-  `.md`-only, vault-bounded `resolveAndValidatePath` guard) and
-  `link-updater.ts` (basename-based wikilink rewrite used by
-  `move_note`). Both modules are allow-listed by the write-boundary
-  audit.
+- `src/write/` — `tools.ts` (nine write tools: file ops `create_note`,
+  `edit_note`, `edit_note_section`, `delete_note`, `move_note`,
+  `update_frontmatter`, `append_to_note`; folder ops `move_folder`,
+  `delete_folder`. File ops are gated by `resolveAndValidatePath`
+  (`.md`-only + vault-bounded); folder ops are gated by
+  `resolveAndValidateFolderPath` (non-`.md` + vault-bounded), refuse
+  the vault root, and refuse any folder containing `FOAM_CACHE_DIR`.)
+  and `link-updater.ts` (basename-based wikilink rewrite used by
+  `move_note`; an internal path-prefixed rewriter inside `tools.ts`
+  handles `move_folder`'s `[[01-Projects/foo]]` style references).
+  Both modules are allow-listed by the write-boundary audit.
 - `src/resources/graph.ts` — `foam://graph` resource, size-capped.
 - `src/tools/index.ts` — central `TOOL_HANDLERS`, `TOOL_METADATA`,
   `TOOL_ZOD_SHAPES`, and `ToolContext` shape.
