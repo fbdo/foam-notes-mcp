@@ -43,7 +43,7 @@ import type { FoamConfig } from "../../src/config.js";
 import type { EdgeAttrs, GraphNodeAttrs } from "../../src/graph/builder.js";
 import type { Embedder } from "../../src/semantic/embedder/types.js";
 import { SemanticStore } from "../../src/semantic/store.js";
-import { TOOL_ZOD_SHAPES } from "../../src/tools/index.js";
+import { TOOL_METADATA, TOOL_ZOD_SHAPES } from "../../src/tools/index.js";
 import { fixtureRoot } from "../helpers/fixture.js";
 
 interface ListedTool {
@@ -52,6 +52,12 @@ interface ListedTool {
     readonly type?: string;
     readonly properties?: Record<string, unknown>;
     readonly required?: readonly string[];
+  };
+  readonly annotations?: {
+    readonly readOnlyHint?: boolean;
+    readonly destructiveHint?: boolean;
+    readonly idempotentHint?: boolean;
+    readonly openWorldHint?: boolean;
   };
 }
 
@@ -224,6 +230,38 @@ describe("wire schemas (tools/list)", () => {
   it("hybrid_search: rejects negative graph weight", () => {
     const schema = z.object(TOOL_ZOD_SHAPES.hybrid_search);
     expect(() => schema.parse({ query: "x", weights: { graph: -0.5 } })).toThrow();
+  });
+
+  it.each(names)("%s: annotations match TOOL_METADATA on the wire", (name) => {
+    const tool = listed.get(name);
+    expect(tool).toBeDefined();
+    expect(tool!.annotations).toEqual(TOOL_METADATA[name].annotations);
+  });
+
+  it("readOnlyHint partitions tools the way the registry expects", () => {
+    const readOnly = Object.entries(TOOL_METADATA)
+      .filter(([, meta]) => meta.annotations.readOnlyHint === true)
+      .map(([name]) => name)
+      .sort((a, b) => a.localeCompare(b));
+    const writes = Object.entries(TOOL_METADATA)
+      .filter(([, meta]) => meta.annotations.readOnlyHint === false)
+      .map(([name]) => name)
+      .sort((a, b) => a.localeCompare(b));
+
+    // Sanity: every tool falls into exactly one bucket.
+    expect(readOnly.length + writes.length).toBe(Object.keys(TOOL_METADATA).length);
+
+    // 15 reads (keyword 6 + graph 6 + semantic 2 [search + status] + hybrid 1).
+    // 10 writes (build_index + 9 vault writers). build_index writes the
+    // semantic index, not the vault, but it still mutates state.
+    expect(readOnly.length).toBe(15);
+    expect(writes.length).toBe(10);
+  });
+
+  it("every annotation sets openWorldHint to false (vault is a closed world)", () => {
+    for (const [name, meta] of Object.entries(TOOL_METADATA)) {
+      expect(meta.annotations.openWorldHint, `${name} must mark closed-world`).toBe(false);
+    }
   });
 
   it("hybrid_search: accepts fully-specified valid input (weights, sources, min_score, limit)", () => {

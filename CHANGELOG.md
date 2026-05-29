@@ -11,8 +11,18 @@ producing feedback; see `docs/PLAN.md` for the roadmap to v0.2 and v0.3.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-05-29
+
 ### Added
 
+- MCP tool annotation hints on every advertised tool (per the
+  [tool annotations spec](https://blog.modelcontextprotocol.io/posts/2026-03-16-tool-annotations/)).
+  All vault operations are local, so every tool sets
+  `openWorldHint: false`. Read tools (15) advertise `readOnlyHint: true`;
+  write tools (10) advertise `readOnlyHint: false` plus
+  `destructiveHint` / `idempotentHint` per tool semantics. Hints are
+  advisory — clients SHOULD NOT rely on them for security decisions
+  against untrusted servers.
 - Three new write tools, raising the tool count from 22 to **25**:
   - `edit_note_section` — patch a note via exact-string find-and-replace.
     Default contract requires the search string to appear exactly once;
@@ -228,7 +238,8 @@ producing feedback; see `docs/PLAN.md` for the roadmap to v0.2 and v0.3.
 
 > ⚠️ The v0.1.0 tag was created and CI ran successfully, but the `npm publish` step failed with a 404 on the unscoped package name. **0.1.0 was never published to npm**; 0.1.1 is the first successfully published release. The tag remains in the repository history as a marker for that attempt.
 
-[Unreleased]: https://github.com/fbdo/foam-notes-mcp/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/fbdo/foam-notes-mcp/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/fbdo/foam-notes-mcp/releases/tag/v0.3.0
 [0.2.1]: https://github.com/fbdo/foam-notes-mcp/releases/tag/v0.2.1
 [0.2.0]: https://github.com/fbdo/foam-notes-mcp/releases/tag/v0.2.0
 [0.1.6]: https://github.com/fbdo/foam-notes-mcp/releases/tag/v0.1.6

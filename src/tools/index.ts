@@ -20,6 +20,7 @@
  * from `server.ts` or from any future feature layer.
  */
 
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 import {
@@ -135,109 +136,173 @@ export interface ToolContext {
 export type ToolHandler<Input, Output> = (input: Input, ctx: ToolContext) => Promise<Output>;
 
 /**
+ * Annotation hints surfaced to MCP clients. All vault operations are local —
+ * the on-disk vault is a closed world from the protocol's perspective — so
+ * `openWorldHint: false` applies to every tool. Read tools set
+ * `readOnlyHint: true`; the SDK ignores destructive/idempotent hints when
+ * `readOnlyHint` is true, so they are omitted there for clarity.
+ *
+ * For write tools, `idempotentHint: true` is reserved for operations whose
+ * second invocation with the same input produces the same vault state as
+ * the first (full-content rewrite, deterministic merge, deterministic index
+ * rebuild). Operations that fail or change behavior on a repeat call
+ * (find-and-replace, delete, move, append) are NOT idempotent.
+ */
+const READ_HINTS: ToolAnnotations = {
+  readOnlyHint: true,
+  openWorldHint: false,
+};
+
+const WRITE_HINTS = (destructiveHint: boolean, idempotentHint: boolean): ToolAnnotations => ({
+  readOnlyHint: false,
+  destructiveHint,
+  idempotentHint,
+  openWorldHint: false,
+});
+
+/**
  * Human-readable metadata for each tool. The description is surfaced to
- * MCP clients verbatim. Schema shape lives in {@link TOOL_ZOD_SHAPES}.
+ * MCP clients verbatim. `annotations` are tool-behavior hints (per the MCP
+ * tool annotations spec) — clients SHOULD treat them as advisory, not
+ * authoritative. Schema shape lives in {@link TOOL_ZOD_SHAPES}.
  */
 export const TOOL_METADATA = {
   search_notes: {
     description:
       "Search the user's personal knowledge base by keyword or text pattern. Use this instead of grep/find when looking for information in the user's notes. Returns file path, line number, and surrounding context for each match.",
+    annotations: READ_HINTS,
   },
   find_by_frontmatter: {
     description:
       "Find notes in the user's knowledge base by their metadata properties. Filters on YAML frontmatter fields using equals, contains, or exists operators. Use this to locate notes by status, category, type, or any custom metadata field.",
+    annotations: READ_HINTS,
   },
   find_unchecked_tasks: {
     description:
       "List all open tasks (unchecked `- [ ]` items) across the user's knowledge base. Optionally scope by folder path or filter by heading context. Use this to find outstanding action items and TODOs in the user's notes.",
+    annotations: READ_HINTS,
   },
   resolve_wikilink: {
     description:
       "Resolve a wikilink name to its full path in the knowledge base. Converts bare names like 'my-note' or 'folder/my-note' to the canonical file path. Call this first when you have a note name but need the full path for other tools.",
+    annotations: READ_HINTS,
   },
   get_note: {
     description:
       "Retrieve a note from the user's knowledge base with parsed metadata (frontmatter, tags, wikilinks, tasks) and optionally the full body. Use this instead of reading .md files directly — it provides structured access to the note's content and relationships.",
+    annotations: READ_HINTS,
   },
   get_vault_stats: {
     description:
       "Get aggregate statistics about the user's knowledge base: total notes, tag distribution, open/closed tasks, wikilink health (including broken links), and map-of-content count.",
+    annotations: READ_HINTS,
   },
   list_backlinks: {
     description:
       "List every note that links to a given note in the user's knowledge base. Shows which notes reference the target, with source path, line number, and context. Use this to understand how a note connects to the broader knowledge graph.",
+    annotations: READ_HINTS,
   },
   neighbors: {
     description:
       "Find notes connected to a given note within 1-3 hops in any direction. Reveals the local neighborhood of a note in the knowledge graph — useful for finding related topics and understanding context clusters.",
+    annotations: READ_HINTS,
   },
   shortest_path: {
     description:
       "Find the shortest link path between two notes in the knowledge base. Shows how two topics connect through intermediate notes. Returns the path and hop count, or null if no connection exists.",
+    annotations: READ_HINTS,
   },
   orphans: {
     description:
       "List notes in the knowledge base that have no connections — no inbound or outbound wikilinks. These are isolated notes that may need to be linked into the knowledge graph.",
+    annotations: READ_HINTS,
   },
   placeholders: {
     description:
       "List broken wikilinks in the knowledge base — references to notes that don't exist yet. Shows which notes contain these broken links. Useful for finding gaps in the knowledge graph.",
+    annotations: READ_HINTS,
   },
   central_notes: {
     description:
       "Rank notes by their importance in the knowledge graph using PageRank or connection count. Identifies the most interconnected and referenced notes — the hubs of the user's knowledge base.",
+    annotations: READ_HINTS,
   },
   semantic_search: {
     description:
       "Search the user's knowledge base by meaning, not just keywords. Finds conceptually similar notes even when they use different words. Use this for open-ended questions or when keyword search returns too few/many results. Requires the semantic index to be built.",
+    annotations: READ_HINTS,
   },
   build_index: {
     description:
       "Build or refresh the semantic search index for the knowledge base. Incrementally processes only changed notes by default. Run this before using semantic_search if the index is stale or hasn't been built yet.",
+    // Writes the semantic sqlite index, not the vault. Re-running with the
+    // same vault state is safe (incremental, idempotent), and the index can
+    // always be rebuilt from scratch — no destructive vault impact.
+    annotations: WRITE_HINTS(false, true),
   },
   index_status: {
     description:
       "Check whether the semantic search index is built and up to date. Reports note/chunk counts, last build time, and whether any notes have changed since the last indexing.",
+    annotations: READ_HINTS,
   },
   hybrid_search: {
     description:
       "The most powerful search across the user's knowledge base — combines semantic understanding, keyword matching, and knowledge graph signals to find the most relevant notes. Use this as your default search when you want the best results.",
+    annotations: READ_HINTS,
   },
   create_note: {
     description:
       "Create a new note in the user's knowledge base. Provide the path (relative to knowledge base root, ending in .md) and markdown content. Creates parent folders if needed. Use this instead of writing files directly — it ensures the note is tracked in the knowledge graph.",
+    // Non-destructive (fails if file exists rather than overwriting), and
+    // not idempotent (the second call with the same input fails).
+    annotations: WRITE_HINTS(false, false),
   },
   edit_note: {
     description:
       "Replace the content of an existing note in the user's knowledge base. Provide the full new content — this overwrites the entire note. Use this instead of editing .md files directly to ensure knowledge graph consistency.",
+    // Full overwrite — destructive (replaces existing body) but idempotent
+    // (same content yields the same final state on repeat calls).
+    annotations: WRITE_HINTS(true, true),
   },
   edit_note_section: {
     description:
       "Patch an existing note by exact-string find-and-replace. Provide oldText (must appear in the note) and newText (replacement, may be empty to delete). By default oldText must appear exactly once; pass replaceAll: true to replace every occurrence. Prefer this over edit_note when changing only part of a note — it avoids re-sending the whole body and is safer under concurrent edits.",
+    // Destructive (replaces matched range) and not idempotent (second call
+    // fails because oldText is no longer present).
+    annotations: WRITE_HINTS(true, false),
   },
   delete_note: {
     description:
       "Remove a note from the user's knowledge base. Returns a list of other notes whose wikilinks now point to a non-existent target (broken links created by the deletion). Use this instead of deleting files directly.",
+    annotations: WRITE_HINTS(true, false),
   },
   move_note: {
     description:
       "Move or rename a note in the user's knowledge base. Automatically updates all wikilinks across other notes that reference it, maintaining link integrity. Use this instead of filesystem move — it preserves knowledge graph connections.",
+    annotations: WRITE_HINTS(true, false),
   },
   move_folder: {
     description:
       "Move or rename a folder inside the user's knowledge base. Relocates every note in the subtree and rewrites path-prefixed wikilinks (e.g. `[[01-Projects/foo]]`) in notes outside the moved folder; bare-basename wikilinks (`[[foo]]`) are left alone because the resolver still finds them. Use this instead of filesystem mv to keep cross-folder references valid.",
+    annotations: WRITE_HINTS(true, false),
   },
   delete_folder: {
     description:
       "Recursively delete a folder from the user's knowledge base. Requires recursive: true to confirm subtree deletion. Returns the inbound wikilinks that became broken — references from notes OUTSIDE the deleted folder, with their source path, line, and the deleted target. The agent decides how to repair each broken link (usually via edit_note_section). Intra-folder links are co-deleted and not reported.",
+    annotations: WRITE_HINTS(true, false),
   },
   update_frontmatter: {
     description:
       "Update the YAML metadata of a note without changing its body content. Deep-merges new fields with existing frontmatter by default, or replaces entirely with merge:false. Use this to update tags, status, dates, or any metadata property.",
+    // Destructive (overwrites existing frontmatter fields) but idempotent
+    // (deep-merge / replace with the same `data` yields the same result).
+    annotations: WRITE_HINTS(true, true),
   },
   append_to_note: {
     description:
       "Append content to the end of an existing note. Useful for adding entries to daily logs, inboxes, or running lists without needing to read and rewrite the full note.",
+    // Each call grows the note — not idempotent.
+    annotations: WRITE_HINTS(true, false),
   },
 } as const;
 

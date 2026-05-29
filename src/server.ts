@@ -218,10 +218,11 @@ export const buildServer = (ctx: ToolContext, options: BuildServerOptions = {}):
   );
   for (const name of toolNames) {
     const description = TOOL_METADATA[name].description;
+    const annotations = TOOL_METADATA[name].annotations;
     const inputSchema = TOOL_ZOD_SHAPES[name];
     const handler = TOOL_HANDLERS[name];
 
-    server.registerTool(name, { description, inputSchema }, async (input: unknown) => {
+    server.registerTool(name, { description, inputSchema, annotations }, async (input: unknown) => {
       const result = await handler(input as never, ctx);
       return {
         content: [
@@ -244,6 +245,7 @@ export const buildServer = (ctx: ToolContext, options: BuildServerOptions = {}):
     "build_index",
     {
       description: TOOL_METADATA.build_index.description,
+      annotations: TOOL_METADATA.build_index.annotations,
       inputSchema: TOOL_ZOD_SHAPES.build_index,
     },
     async (input: unknown, extra: ToolHandlerExtra) => {
